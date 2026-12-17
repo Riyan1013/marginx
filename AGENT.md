@@ -13,8 +13,11 @@ All backend commands run from `backend/` with the venv: `.\.venv\Scripts\python.
 
 ## Status
 - **M1-0 (guards): done.** Sealed manifest `backend/tools/protected_manifest.json` records six legacy file hashes, two guard file hashes and the import boundary.
-- **M1-1 (`money`): implemented.** Full suite: 1005 passed, 1 warning, 0 skipped (221 baseline + 784 new). Guard script OK.
-- Next: **M1-2 (`errors`, the error registry and envelope).** Not started.
+- **M1-1 (`money`): implemented.**
+- **M1-2 (`errors`) and `costlines`:** packages present in `finance/calc/` with tests (owner's work; not yet committed). Confirm their milestone status with the owner before building on them.
+- **Scenario Studio: implemented** (branch `feature/scenario-studio`, not yet committed). Backend `finance/studio/` plus `POST /api/v1/studio/analysis`, and the Next.js dashboard (`components/studio/`, `lib/studio/`, `types/studio.ts`).
+- Full suite: **1947 passed, 1 warning** (httpx/starlette deprecation): 79 legacy (`test_api.py`, `test_engine.py`), 1774 `tests/calc/`, 94 `tests/studio/`. Guard script OK. `pnpm lint` and `pnpm build` clean.
+- Not started: AI Business Assistant (deliberately deferred), persistence, live FX.
 
 ## File map
 ```
@@ -27,8 +30,18 @@ backend/finance/calc/                              new core; no imports from leg
     rounding.py   RoundingMode, ModeSource, 4-level resolver, round_amount, round_up_to_increment, ratio/inverse rounding
     grammar.py    DecimalKind (MONEY, RULE_RATE, FX_RATE), parse_decimal, to_plain_string
     currency.py   Currency model, CurrencyProvider protocol, CurrencyTable (NO records)
+  errors/, costlines/                              error registry/envelope; cost-line models and vocabulary
+backend/finance/studio/                            Scenario Studio bridge; OUTSIDE calc/, so it may import engine.py
+  service.py    pure: merge Best/Worst overrides, convert FX, call calculate_unit_economics, break-even FX, summary
+  schemas.py    camelCase Pydantic request/response, extra="forbid", bounds
+  routes.py     APIRouter /api/v1/studio, POST /analysis; engine errors -> 422
+backend/main.py                                    includes the studio router (2 lines)
 backend/tests/calc/                                test_calc_*.py (unique basenames: tests/ has no __init__.py)
+backend/tests/studio/                              test_studio_service.py, test_studio_api.py
 backend/tools/check_m1_guards.py, protected_manifest.json   sealed guard and manifest
+next.config.ts                                     rewrite /api/v1/* -> MARGINX_API_URL (default http://127.0.0.1:8000)
+app/page.tsx -> components/studio/studio-dashboard.tsx ("use client"; all state)
+lib/studio/    api.ts (fetch + 422 mapping), form.ts (string form, parsing, loc -> field), format.ts, demo.ts
 ```
 
 ## Decisions to keep
@@ -39,6 +52,14 @@ backend/tools/check_m1_guards.py, protected_manifest.json   sealed guard and man
 - Currency records are data, not code. `money` defines the model and lookup interface only; INR and USD records come from the reference-data fixture provider in M1-5. A test forbids hardcoded currency records in `money`.
 - Never edit the six legacy files, `check_m1_guards.py`, `test_calc_guards.py` or the manifest by hand. Changes to them go through the guard tool's own reset/migrate flow, with a reason.
 - No commits or tags unless the owner asks.
+- **Scenario Studio:**
+  - The backend is the only source of numbers. The UI does layout maths only (bar widths, ruler positions) and never derives a financial figure.
+  - FX convention: `exchangeRate` = source units per 1 target unit (`1 USD = 84 INR`). Product cost and other fixed costs are source currency (divided by the rate); shipping and price are target currency; fees are percent of price.
+  - Break-even rate `r* = S / (x(1-f) - T)`; cushion `(r - r*) / r * 100`. FX kind is `rate`, `unreachable` or `not_applicable`. Status tolerance `1e-9 * price`.
+  - Best/Worst are partial overrides; a field equal to Base is not counted as changed.
+  - Float64 via the legacy engine; max error vs a Decimal reference about 6.5e-14. No server-side rounding; display rounding only.
+  - Golden demo (fictional leather wallet, INR to USD): net 10.2925 / 6.7789 / 1.3330; BE FX 54.8687 / 60.8865 / 74.6900. Pinned in `test_studio_service.py`.
+  - React lint (react-hooks v7): no synchronous setState in effect bodies, no ref reads during render.
 
 ## Open to-dos
 - **M2 requirement (U9):** FX override values (the `rate` of an `fx_pair` override) must be validated with `DecimalKind.FX_RATE`. Ordinary rule and override rates use `DecimalKind.RULE_RATE` (CA-6, value at most 10). Do not validate an FX override with `RULE_RATE` and do not widen `RULE_RATE`. M2 should decide whether CA-6 needs a written amendment note. Pinned by a test that `"85"` fails as `RULE_RATE` and passes as `FX_RATE`.

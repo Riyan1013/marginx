@@ -174,16 +174,24 @@ The financial engine shall use deterministic calculations so that identical inpu
 
 ### FR-029 — AI Assistant
 
-The system may provide an AI assistant capable of:
+The system shall provide an AI assistant as part of the initial MVP.
 
-- Explaining calculation results
-- Explaining major cost factors
-- Comparing scenarios
-- Discussing profitability changes
-- Answering questions about the analysis
-- Extracting financial inputs from natural-language descriptions
+The AI assistant shall be capable of:
 
-The AI shall not be the authoritative source for numerical calculations.
+- Explaining financial calculation results using the structured output of the financial engine.
+- Identifying and explaining major cost factors affecting profitability.
+- Comparing Best Case, Base Case, and Worst Case scenarios.
+- Answering user questions about a financial analysis.
+- Suggesting potential what-if scenarios, such as changing the selling price, shipping cost, or platform fees.
+- Recalculating suggested scenarios through the deterministic financial engine before presenting updated financial results.
+
+The AI may help interpret natural-language descriptions of a business opportunity and suggest financial inputs. Extracted or suggested inputs must be validated before being used in calculations.
+
+The AI shall not be the authoritative source for numerical calculations. All financial results must come from the financial engine.
+
+AI functionality shall operate through a server-side API, with provider credentials stored securely in environment variables.
+
+If the AI service is unavailable, the core financial calculator shall remain functional and provide an understandable message indicating that AI assistance is temporarily unavailable.
 
 ### FR-030 — Saved Analyses
 
@@ -320,12 +328,16 @@ The first working version of MarginX shall contain:
 - Cost breakdown
 - Best/Base/Worst scenarios
 - Basic input validation
+- AI assistant for explaining financial results
+- AI-powered cost-factor analysis
+- AI answers to questions about the current analysis
+- AI-assisted what-if scenario suggestions, recalculated by the financial engine
+- Graceful handling of AI service failures
 
 The MVP shall **not** require:
 
 - Authentication
 - Database
-- AI
 - Blockchain
 - Real payments
 - Real trading
@@ -360,33 +372,45 @@ MarginX will be considered ready for the initial MVP when:
 Core MVP functionality:
 
 - Financial inputs
-- Currency conversion
+- Currency conversion using a manually entered exchange rate
 - Cost calculation
 - Profit calculation
 - Margin calculation
 - Break-even calculation
-- Scenario analysis
-- Validation
+- Cost breakdown
+- Best/Base/Worst scenario analysis
+- Input validation
 - Responsive UI
+- AI explanation of financial results
+- AI cost-factor analysis
+- AI answers to questions about the current analysis
+- AI-assisted what-if scenario suggestions
+- Deterministic recalculation of suggested scenarios
+- Secure server-side AI integration
+- Graceful AI failure handling
+- Automated tests for core financial calculations
 
 ### Should Have
 
-Features that significantly improve the product:
+Features that can improve the product after the core MVP is functional:
 
 - Live exchange rates
 - Sensitivity analysis
-- Charts
-- Saved analyses
-- Analysis history
-- AI explanation
+- Charts and advanced visualizations
+- More extensive AI-assisted input interpretation
+- Additional scenario customization
 
 ### Could Have
 
-Advanced features:
+Advanced or future features:
 
 - Market comparison
 - Advanced financial risk indicators
-- AI natural-language analysis
+- AI-assisted international business opportunity analysis
+- Multiple AI providers and model routing
+- Saved analyses
+- Analysis history
+- User accounts and personalized dashboards
 - Blockchain verification
 
 ### Not Planned for MVP
@@ -396,3 +420,5 @@ Advanced features:
 - Cryptocurrency transactions
 - Holding user funds
 - Automated financial transactions
+- Complex automated tax compliance
+- Blockchain-based financial operations

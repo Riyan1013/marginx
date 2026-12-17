@@ -4,6 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from finance.routes import router as finance_router
+from finance.studio.routes import router as studio_router
 
 
 app = FastAPI(
@@ -34,6 +35,7 @@ async def validation_exception_handler(
 
 
 app.include_router(finance_router)
+app.include_router(studio_router)
 
 
 @app.get("/")

@@ -59,14 +59,17 @@ The initial MVP does not require a database.
 
 ## AI
 
-The AI layer will be added after the deterministic financial engine is complete.
+AI is a required component of the initial MVP.
 
-The AI will be responsible for:
+The AI layer will integrate with the financial engine through the application layer. It will receive structured financial results and provide explanations, cost-factor analysis, scenario comparisons, and answers to questions about an analysis.
 
-- Explaining results
-- Comparing scenarios
-- Identifying important cost factors
-- Answering questions about an analysis
+The AI may suggest changes to financial inputs, but all suggested changes must be validated and recalculated by the deterministic financial engine.
+
+AI requests shall be handled through a server-side API route. Provider credentials shall be stored in environment variables and must never be exposed to the browser.
+
+The initial MVP shall use one AI provider. The financial calculator must remain functional when the AI provider is unavailable.
+
+The AI layer shall remain separate from the financial calculation modules.
 
 ## Deployment
 
@@ -214,28 +217,17 @@ The external API should not be called directly from UI components when a server-
 
 ## 4.5 AI Layer
 
-The AI layer will be added after the financial engine is stable.
+The AI layer is a required component of the initial MarginX MVP.
 
-The AI receives structured financial results.
+It receives structured financial results from the application layer and provides explanations, cost-factor analysis, scenario comparisons, and answers to questions about an analysis.
 
-Example:
+The AI may suggest changes to financial inputs, but every suggested change must be validated and recalculated by the deterministic financial engine.
 
-```text
-Financial Engine
-       │
-       ▼
-Structured Analysis
-       │
-       ▼
-      AI
-       │
-       ▼
-Explanation
-```
+The AI shall not independently generate authoritative financial calculations.
 
-The AI should explain the calculations rather than independently inventing financial numbers.
+AI requests shall be handled through a server-side API route. Provider credentials must remain server-side and be stored in environment variables.
 
----
+The AI layer shall remain separate from the financial calculation modules. If the AI provider is unavailable, the core financial calculator must continue to function.
 
 # 5. Recommended Project Structure
 
@@ -338,29 +330,39 @@ UI visualization
 
 # 7. AI Data Flow
 
-When the AI assistant is introduced:
+The AI assistant is part of the initial MarginX MVP.
+
+AI requests shall use the structured results produced by the financial engine. The AI must not independently calculate or override authoritative financial results.
+
+## 7.1 Explaining an Analysis
+
+The primary AI flow shall be:
 
 ```text
-User question
-      ↓
-AI API
-      ↓
-Structured MarginX Analysis
-      ↓
-AI Model
-      ↓
-Explanation / Analysis
-      ↓
-User
+User asks a question
+        ↓
+Next.js server-side API route
+        ↓
+Validate request and analysis data
+        ↓
+Retrieve structured financial results
+        ↓
+Send relevant context to AI provider
+        ↓
+Receive AI explanation
+        ↓
+Return explanation to the UI
+        ↓
+Display response to the user
 ```
 
 Example:
 
 User:
 
-> "Why is my profit margin so low?"
+"Why is my profit margin so low?"
 
-MarginX provides the AI with structured information such as:
+MarginX provides structured information such as:
 
 ```text
 Revenue: $20
@@ -374,9 +376,25 @@ Payment Fee: $0.60
 Other Costs: $1
 ```
 
-The AI can then explain which costs are having the largest impact.
+The AI can explain which costs have the largest impact on profitability using the provided results.
 
----
+## 7.2 AI-Assisted What-If Scenarios
+
+When the AI suggests a change to a financial variable, the system shall:
+
+1. Identify the proposed change.
+2. Validate the proposed input.
+3. Pass the updated inputs to the deterministic financial engine.
+4. Recalculate the financial results.
+5. Present the newly calculated results alongside the AI explanation.
+
+The AI shall not present its own estimated calculation as the authoritative result.
+
+## 7.3 Failure Handling
+
+If the AI provider is unavailable or returns an error, MarginX shall display an understandable message indicating that AI assistance is temporarily unavailable.
+
+The financial calculator and its deterministic calculations must remain functional.
 
 # 8. Database Architecture — Future
 
@@ -435,31 +453,45 @@ This allows users to verify that a finalized analysis has not been modified with
 
 # 10. Security Architecture
 
-MarginX should follow these principles:
+MarginX shall follow these security principles.
 
-### API Keys
+## 10.1 API Keys and Credentials
 
-External API keys must never be exposed to the browser.
+- External API keys and AI provider credentials must never be exposed to the browser.
+- Credentials shall be stored in environment variables.
+- Local environment files such as `.env.local` must not be committed to Git.
+- A safe example environment file may be provided without real credentials.
 
-They should be stored in environment variables.
+## 10.2 Server-Side Requests
 
-```text
-.env.local
-```
+- AI provider requests shall be handled through server-side API routes.
+- External API requests shall be handled server-side where appropriate.
+- The server shall validate requests before communicating with external services.
+- The browser shall receive only the information required to display the result.
 
-### Server-Side Requests
+## 10.3 Input Validation
 
-Sensitive external API requests should be handled server-side where appropriate.
+- All user-controlled inputs must be validated before financial calculations or external requests.
+- Monetary values, percentages, exchange rates, currencies, and scenario changes must be checked for valid ranges.
+- Invalid inputs must not be used in calculations.
 
-### Input Validation
+## 10.4 AI Safety and Numerical Integrity
 
-All user-controlled inputs must be validated before calculations or external requests.
+- The financial engine shall remain the authoritative source of numerical results.
+- AI responses must be grounded in the structured analysis data provided by MarginX.
+- AI-proposed financial changes must be validated and recalculated by the financial engine.
+- AI-generated explanations must not override calculated results.
+- AI service failures must not prevent the core calculator from functioning.
 
-### Authentication
+## 10.5 Request and Error Handling
 
-When accounts are introduced, users must only be able to access their own saved analyses.
+- API routes shall return understandable errors without exposing secrets or internal stack traces.
+- AI requests shall handle provider errors and unavailable services gracefully.
+- Appropriate request limits and input-size restrictions should be applied to reduce abuse and unnecessary costs.
 
----
+## 10.6 Future Authentication
+
+When accounts are introduced, users must only be able to access their own saved analyses. Authorization shall be enforced server-side.
 
 # 11. Separation of Responsibilities
 
