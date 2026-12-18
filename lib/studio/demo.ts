@@ -8,8 +8,11 @@ import { type StudioForm, blankValues } from "./form"
 
 export const DEMO_FORM: StudioForm = {
   productName: "Handmade Leather Wallet",
+  sourceMarket: "IN",
+  targetMarket: "US",
   sourceCurrency: "INR",
   targetCurrency: "USD",
+  exchangeRateQuote: "source_per_target", // 1 USD = 84 INR
   base: {
     productCost: "1,400.00",
     otherFixedCosts: "100.00",

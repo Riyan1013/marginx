@@ -1,6 +1,7 @@
 import { useState } from "react"
 import type { NumericField } from "@/types/studio"
 import { currencySymbol } from "@/lib/studio/format"
+import { rateUnit } from "@/lib/studio/quote"
 import {
   FIELD_META,
   type FieldErrors,
@@ -56,7 +57,7 @@ export function ScenarioGrid({ form, errors, onChange, onBlur, onClearOverrides 
     if (unit === "source") return source
     if (unit === "target") return target
     if (unit === "percent") return "%"
-    return `${source} per ${target}`
+    return rateUnit(form.exchangeRateQuote, source, target)
   }
   const prefix = (field: NumericField): string | undefined => {
     const unit = FIELD_META[field].unit

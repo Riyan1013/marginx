@@ -13,6 +13,11 @@ const nextConfig: NextConfig = {
         source: "/api/v1/:path*",
         destination: `${API_URL}/api/v1/:path*`,
       },
+      {
+        // Liveness probe for the sidebar status (also wakes a sleeping host).
+        source: "/api/health",
+        destination: `${API_URL}/health`,
+      },
     ];
   },
 };

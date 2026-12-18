@@ -11,12 +11,19 @@ bounds so the float engine can never overflow on accepted input.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from pydantic.alias_generators import to_camel
 
-from . import service
+from . import sensitivity, service
+from .currencies import SUPPORTED_CURRENCIES, ExchangeRateQuote
 
-__all__ = ["StudioAnalysisRequest", "StudioAnalysisResponse"]
+__all__ = [
+    "CurrenciesResponse",
+    "StudioAnalysisRequest",
+    "StudioAnalysisResponse",
+    "StudioSensitivityRequest",
+    "StudioSensitivityResponse",
+]
 
 _MAX_AMOUNT = 1e12  # matches the Money limit in finance.calc.money
 
@@ -24,7 +31,16 @@ Amount = Annotated[float, Field(ge=0, le=_MAX_AMOUNT)]
 Price = Annotated[float, Field(ge=1e-6, le=_MAX_AMOUNT)]
 Percent = Annotated[float, Field(ge=0, le=100)]
 Rate = Annotated[float, Field(ge=1e-6, le=1e7)]
-CurrencyCode = Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+
+
+def _must_be_supported(code: str) -> str:
+    if code not in SUPPORTED_CURRENCIES:
+        supported = ", ".join(SUPPORTED_CURRENCIES)
+        raise ValueError(f"{code} is not a supported currency (supported: {supported})")
+    return code
+
+
+CurrencyCode = Annotated[str, Field(pattern=r"^[A-Z]{3}$"), AfterValidator(_must_be_supported)]
 
 
 class _Model(BaseModel):
@@ -76,6 +92,8 @@ class StudioAnalysisRequest(_Model):
     product_name: str | None = Field(default=None, max_length=120)
     source_currency: CurrencyCode
     target_currency: CurrencyCode
+    # How every exchangeRate in this request is written (see finance.studio.currencies).
+    exchange_rate_quote: ExchangeRateQuote = service.DEFAULT_QUOTE
     base: BaseInputs
     best: ScenarioOverrides | None = None
     worst: ScenarioOverrides | None = None
@@ -203,6 +221,7 @@ class StudioAnalysisResponse(_Model):
     product_name: str | None = None
     source_currency: str
     target_currency: str
+    exchange_rate_quote: ExchangeRateQuote
     scenarios: ScenariosOut
     summary: SummaryOut
 
@@ -215,6 +234,7 @@ class StudioAnalysisResponse(_Model):
             product_name=request.product_name,
             source_currency=request.source_currency,
             target_currency=request.target_currency,
+            exchange_rate_quote=analysis.quote,
             scenarios=ScenariosOut(
                 **{
                     key: ScenarioOut.from_result(result)
@@ -228,4 +248,129 @@ class StudioAnalysisResponse(_Model):
                     min=summary.margin_min_percent, max=summary.margin_max_percent
                 ),
             ),
+        )
+
+
+# --------------------------------------------------------------------------
+# Sensitivity: POST /api/v1/studio/sensitivity
+# --------------------------------------------------------------------------
+
+ScenarioKeyIn = Literal["best", "base", "worst"]
+
+_FIELD_LABELS = {
+    "product_cost": "Product cost",
+    "other_fixed_costs": "Other fixed costs",
+    "shipping_cost": "Shipping cost",
+    "selling_price": "Selling price",
+    "platform_fee_percent": "Platform fee",
+    "payment_fee_percent": "Payment fee",
+    "exchange_rate": "Exchange rate",
+}
+
+
+class StudioSensitivityRequest(_Model):
+    """The same analysis body as /analysis, plus which scenario to stress."""
+
+    analysis: StudioAnalysisRequest
+    scenario: ScenarioKeyIn = "base"
+    step_percent: float = Field(default=10.0, ge=1, le=50, strict=True)
+
+    @field_validator("step_percent", mode="before")
+    @classmethod
+    def _step_must_be_a_number(cls, value: object) -> object:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("must be a number")
+        return float(value)
+
+
+class DriverOut(_Model):
+    field: str  # camelCase input name, e.g. "sellingPrice"
+    label: str
+    low_value: float
+    high_value: float
+    low_net_profit: float
+    high_net_profit: float
+    swing: float
+    capped: bool
+
+
+class FxPointOut(_Model):
+    rate: float
+    net_profit: float
+    margin_percent: float
+    status: Literal["PROFITABLE", "BREAK_EVEN", "LOSS"]
+
+
+class SensitivityBaselineOut(_Model):
+    net_profit: float
+    profit_margin_percent: float
+    status: Literal["PROFITABLE", "BREAK_EVEN", "LOSS"]
+    inputs: ScenarioInputsOut
+    break_even_exchange_rate: BreakEvenFxOut
+
+
+class StudioSensitivityResponse(_Model):
+    scenario: ScenarioKeyIn
+    source_currency: str
+    target_currency: str
+    exchange_rate_quote: ExchangeRateQuote
+    step_percent: float
+    baseline: SensitivityBaselineOut
+    drivers: list[DriverOut]
+    fx_curve: list[FxPointOut]
+
+    @classmethod
+    def from_sensitivity(
+        cls, request: StudioSensitivityRequest, result: sensitivity.Sensitivity
+    ) -> "StudioSensitivityResponse":
+        baseline = result.baseline
+        return cls(
+            scenario=request.scenario,
+            source_currency=request.analysis.source_currency,
+            target_currency=request.analysis.target_currency,
+            exchange_rate_quote=result.quote,
+            step_percent=result.step_percent,
+            baseline=SensitivityBaselineOut(
+                net_profit=baseline.net_profit,
+                profit_margin_percent=baseline.profit_margin_percent,
+                status=baseline.status,
+                inputs=ScenarioInputsOut(**baseline.inputs.__dict__),
+                break_even_exchange_rate=BreakEvenFxOut(**baseline.break_even_fx.__dict__),
+            ),
+            drivers=[
+                DriverOut(
+                    field=to_camel(driver.field),
+                    label=_FIELD_LABELS[driver.field],
+                    low_value=driver.low_value,
+                    high_value=driver.high_value,
+                    low_net_profit=driver.low_net_profit,
+                    high_net_profit=driver.high_net_profit,
+                    swing=driver.swing,
+                    capped=driver.capped,
+                )
+                for driver in result.drivers
+            ],
+            fx_curve=[FxPointOut(**point.__dict__) for point in result.fx_curve],
+        )
+
+
+# --------------------------------------------------------------------------
+# Supported currencies: GET /api/v1/studio/currencies
+# --------------------------------------------------------------------------
+
+class CurrencyOut(_Model):
+    code: str
+    name: str
+    minor_units: int
+
+
+class CurrenciesResponse(_Model):
+    currencies: list[CurrencyOut]
+    exchange_rate_quotes: list[ExchangeRateQuote]
+
+    @classmethod
+    def build(cls) -> "CurrenciesResponse":
+        return cls(
+            currencies=[CurrencyOut(**currency.__dict__) for currency in SUPPORTED_CURRENCIES.values()],
+            exchange_rate_quotes=["source_per_target", "target_per_source"],
         )

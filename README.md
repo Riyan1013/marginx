@@ -90,7 +90,7 @@ How it works:
 - Every number comes from the backend. `backend/finance/studio/` converts source-currency costs and calls the existing engine (`finance.engine.calculate_unit_economics`) once per scenario. The UI only formats and lays out the API response.
 - **Exchange-rate convention:** the rate is units of source currency per 1 unit of target currency (`1 USD = 84 INR`). Product cost and other fixed costs are in the source currency; shipping and selling price are in the target currency; fees are percentages of the selling price.
 - Calculations are deterministic. The engine uses float64; against a Decimal reference the error is below 1e-13, far smaller than a cent. Figures are rounded for display only.
-- No AI is involved in these results.
+- No AI is involved in these results. The AI Analyst (below) only explains them.
 
 API: `POST /api/v1/studio/analysis` (see http://127.0.0.1:8000/docs). Invalid input returns `422` with a `loc` per field, which the UI shows next to that field.
 
@@ -99,8 +99,10 @@ API: `POST /api/v1/studio/analysis` (see http://127.0.0.1:8000/docs). Invalid in
 Start the backend (from `backend/`):
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn main:app --reload
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --env-file .env
 ```
+
+`--env-file .env` loads `backend/.env` (gitignored) for the AI Analyst keys, `GEMINI_API_KEY` and `GROQ_API_KEY`. It uses `python-dotenv`, which is in `requirements.txt`. Leave the flag out if you have no `.env` file; everything except the AI Analyst works without keys. On Render, set the same variables in the service's environment instead.
 
 Start the frontend (from the repository root) in a second terminal:
 
@@ -108,11 +110,30 @@ Start the frontend (from the repository root) in a second terminal:
 pnpm dev
 ```
 
-Open http://localhost:3000. The page loads a fictional demo product (a handmade leather wallet sold from India to the USA). **Load demo** restores it, and **Reset** starts a blank analysis.
+Open http://localhost:3000 for the dashboard, or http://localhost:3000/studio for the Studio. The Studio loads a fictional demo product (a handmade leather wallet sold from India to the USA). **Load demo** restores it, and **Reset** starts a blank analysis.
 
 Next.js proxies `/api/v1/*` to the backend, so no CORS setup is needed. If the backend runs elsewhere, set `MARGINX_API_URL` (default `http://127.0.0.1:8000`) before starting Next.js.
 
 Demo figures (net profit per unit): Best $10.29 (27.1%), Base $6.78 (18.8%), Worst $1.33 (4.0%). Base break-even price $28.03; Base break-even rate 60.89 INR per USD (27.5% cushion).
+
+### App shell, saved analyses and sensitivity
+
+- **Dashboard (`/`)**, **Scenario Studio (`/studio`)** and **Saved analyses (`/analyses`)** share a sidebar with a live engine indicator. The indicator shows "Waking up" while a sleeping backend cold-starts, and offers Retry when it is offline.
+- **Saved analyses** live in this browser's `localStorage`. Only the inputs are stored; every listed or reopened analysis is recalculated by the engine. A saved analysis opens at `/studio?analysis=<id>`.
+- **What moves your profit:** `POST /api/v1/studio/sensitivity` moves each input 10% down and up on its own (Base values elsewhere) and runs the engine for each, returning drivers ranked by profit swing plus an engine-computed profit-vs-exchange-rate curve. The Studio shows them as a tornado chart and an FX curve with the break-even and current rate marked, each with a data table.
+
+### AI Analyst (explanations only)
+
+`POST /api/v1/analyst/explain` asks an AI provider to explain one analysis in plain English. **Google Gemini** is the primary provider and **Groq** the fallback, behind one provider interface (`backend/finance/analyst/providers/`). The AI never produces a figure:
+
+1. The server reruns the engine from the request and builds a catalogue of named facts (`base.net_profit`, `base.break_even_rate`, `drivers.first.name`, ...), formatted on the server.
+2. The model must cite figures only as `{{fact.id}}` placeholders, in a fixed JSON shape (requested as structured JSON output from each provider).
+3. A grounding check rejects any answer with a number outside a placeholder (digits, other numeric characters, or number words such as "three", "twice" or "percent") or an unknown fact id. The same provider gets one corrective retry. If it still fails, or the provider is down, rate-limited, rejects its key or blocks the answer, the fallback provider is tried. An answer that fails the check is never shown.
+4. The server substitutes the engine's values. The UI highlights each figure and shows its source on hover.
+
+The Analyst needs `GEMINI_API_KEY` and/or `GROQ_API_KEY` on the backend. Without either, `GET /api/v1/analyst/status` reports `available: false` and the panel says it is not configured; everything else works. Automated tests use mock providers and a mocked HTTP layer, so they need no keys and make no network calls.
+
+Live-checked on 2026-12-18 with a real Gemini key: the request format is accepted, and a full explanation of the demo takes a few seconds and passes the grounding check.
 
 ---
 
@@ -299,15 +320,16 @@ Frontend and backend secrets must remain separate.
 
 A local `.env.local` file may be used for frontend-side configuration, while backend credentials will be stored in the backend environment configuration.
 
-Example:
+Backend (AI Analyst only):
 
-```dotenv
-AI_API_KEY=
-```
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | unset | Enables Google Gemini, the primary provider. Set it in the backend environment (on Render, as an environment variable). |
+| `GROQ_API_KEY` | unset | Enables Groq, the fallback provider. |
+| `MARGINX_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model. Flash-Lite answers in seconds; `gemini-3.8-flash` took about two minutes in a live test, past the 60-second timeout. |
+| `MARGINX_GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model. It must support strict structured outputs (`openai/gpt-oss-120b` or `openai/gpt-oss-20b`). |
 
-The Scenario Studio needs no secrets. `MARGINX_API_URL` (optional, default `http://127.0.0.1:8000`) tells Next.js where to proxy `/api/v1/*` requests.
-
-The actual variable name will depend on the selected AI provider and SDK.
+The Scenario Studio itself needs no secrets. `MARGINX_API_URL` (optional, default `http://127.0.0.1:8000`) tells Next.js where to proxy `/api/v1/*` requests.
 
 Never commit real API keys or secrets to GitHub.
 
@@ -358,13 +380,14 @@ These features are not all part of the initial MVP.
 
 ## Current Status
 
-**Stage:** First user journey working: the Cross-Border Scenario Studio.
+**Stage:** Cross-Border Scenario Studio with saved analyses, sensitivity charts and a grounded AI Analyst.
 
 - The Python FastAPI backend is established. The Decimal-based Money module and the Errors and Cost Lines modules in `finance/calc/` are implemented and tested.
 - The Scenario Studio is implemented end to end: backend service and API (`finance/studio/`, 94 tests) and a responsive Next.js dashboard with loading, validation, empty and engine-unreachable states.
-- Backend test suite: 1947 tests passing. The protected-file guard (`tools/check_m1_guards.py`) passes.
+- App shell (dashboard, Studio at `/studio`, saved analyses in `localStorage`), sensitivity endpoint with tornado and FX-curve charts (38 tests), and the AI Analyst with its grounding check and Gemini/Groq adapters (117 tests, no network: mock providers and a mocked HTTP layer).
+- Backend test suite: 2102 tests passing. The protected-file guard (`tools/check_m1_guards.py`) passes.
 
-Not yet built: the AI Business Assistant, saved analyses, live exchange rates and tax estimates.
+Not yet built: server-side accounts and storage, live exchange rates and tax estimates. **Supabase (PostgreSQL)** is the planned persistence layer; saved analyses stay in browser storage until then, behind one module (`lib/analyses/store.ts`) so the store can be replaced. The AI Analyst has been tested only with mocks; a live run needs a Gemini or Groq key.
 
 Run the checks:
 

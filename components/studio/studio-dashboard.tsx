@@ -1,8 +1,12 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import type { ScenarioKey, StudioAnalysisResponse } from "@/types/studio"
+import { useEngineStatus } from "@/components/shell/engine-status"
+import { saveAnalysis } from "@/lib/analyses/store"
+import type { ScenarioKey, StudioAnalysisRequest, StudioAnalysisResponse } from "@/types/studio"
 import { analyse } from "@/lib/studio/api"
+import { useCurrencySupport } from "@/lib/studio/currencies"
+import { rateSentence } from "@/lib/studio/quote"
 import { DEMO_FORM, isDemoForm } from "@/lib/studio/demo"
 import {
   type FieldErrors,
@@ -10,16 +14,21 @@ import {
   type StudioForm,
   blankValues,
   buildRequest,
+  changeMarket,
   emptyForm,
+  flipRateQuote,
   getValue,
   setValue,
+  swapMarkets,
   tidyValue,
 } from "@/lib/studio/form"
+import { AnalystPanel } from "./analyst-panel"
 import { BreakEvenPanel } from "./breakeven-panel"
 import { CostBreakdown } from "./cost-breakdown"
 import { InputPanel } from "./input-panel"
 import { ScenarioCards } from "./scenario-cards"
 import { ScenarioGrid } from "./scenario-grid"
+import { SensitivityPanel } from "./sensitivity-panel"
 import { SCENARIO_META } from "./scenario-meta"
 import {
   EmptyState,
@@ -29,7 +38,7 @@ import {
   ProgressLine,
   ResultsSkeleton,
 } from "./states"
-import { type EngineState, TopBar } from "./top-bar"
+import { TopBar } from "./top-bar"
 import { Icon, SegmentedControl, cx } from "./ui"
 import { VerdictBanner } from "./verdict-banner"
 
@@ -44,7 +53,7 @@ function setupSummary(form: StudioForm): string {
     form.productName.trim(),
     form.base.sellingPrice.trim() && `${form.targetCurrency || "TGT"} ${form.base.sellingPrice.trim()}`,
     form.base.exchangeRate.trim() &&
-      `1 ${form.targetCurrency || "TGT"} = ${form.base.exchangeRate.trim()} ${form.sourceCurrency || "SRC"}`,
+      rateSentence(form.exchangeRateQuote, form.sourceCurrency || "SRC", form.targetCurrency || "TGT", form.base.exchangeRate.trim()),
   ].filter(Boolean)
   return parts.length > 0 ? parts.join(" · ") : "Nothing entered yet"
 }
@@ -101,17 +110,38 @@ interface Trigger {
 
 const TYPING_DEBOUNCE_MS = 400
 
-export default function StudioDashboard() {
-  const [form, setForm] = useState<StudioForm>(DEMO_FORM)
+interface StudioDashboardProps {
+  /** Form to start from (a saved analysis, a blank form); defaults to the demo. */
+  initialForm?: StudioForm
+  /** Id of the saved analysis being edited, if any. */
+  savedId?: string | null
+  /** One-line message shown above the results (e.g. "saved analysis not found"). */
+  notice?: string
+}
+
+export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: initialSavedId = null, notice }: StudioDashboardProps) {
+  const [form, setForm] = useState<StudioForm>(initialForm)
   const [trigger, setTrigger] = useState<Trigger>({ id: 0, immediate: true })
   const [result, setResult] = useState<StudioAnalysisResponse | null>(null)
+  // The request that produced `result` (sensitivity and the AI Analyst re-use it).
+  const [resultRequest, setResultRequest] = useState<StudioAnalysisRequest | null>(null)
   const [phase, setPhase] = useState<Phase>("loading")
   const [pending, setPending] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [messages, setMessages] = useState<string[]>([])
-  const [engine, setEngine] = useState<EngineState>("unknown")
+  const { report } = useEngineStatus()
+  const [savedId, setSavedId] = useState<string | null>(initialSavedId)
+  // The form as it was last saved (or opened), to tell whether there are unsaved changes.
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(
+    initialSavedId ? JSON.stringify(initialForm) : null,
+  )
+  const [saveFailed, setSaveFailed] = useState(false)
   const [selected, setSelected] = useState<ScenarioKey>("base")
   const [setupExpanded, setSetupExpanded] = useState(false)
+  // What a market change cleared, so the user knows why fields are empty.
+  const [routeNotice, setRouteNotice] = useState<string | null>(null)
+  const support = useCurrencySupport()
+  const supportedCodes = support?.codes ?? null
   const lastSent = useRef<string | null>(null)
 
   // Recalculate whenever the form changes (debounced) or a trigger fires (immediately).
@@ -120,7 +150,7 @@ export default function StudioDashboard() {
     const controller = new AbortController()
     const timer = window.setTimeout(
       async () => {
-        const built = buildRequest(form)
+        const built = buildRequest(form, supportedCodes)
         if (built.kind !== "ok") {
           setPending(false)
           setMessages([])
@@ -128,7 +158,10 @@ export default function StudioDashboard() {
           setPhase(built.kind)
           // An empty form starts a new analysis: old results would be misleading.
           // Invalid input keeps the last valid results (dimmed) on screen.
-          if (built.kind === "empty") setResult(null)
+          if (built.kind === "empty") {
+            setResult(null)
+            setResultRequest(null)
+          }
           lastSent.current = null
           return
         }
@@ -145,18 +178,19 @@ export default function StudioDashboard() {
 
         if (outcome.kind === "ok") {
           setResult(outcome.data)
+          setResultRequest(built.request)
           setErrors({})
           setMessages([])
           setPhase("ready")
-          setEngine("connected")
+          report(true)
         } else if (outcome.kind === "invalid") {
           setErrors(outcome.errors)
           setMessages(outcome.messages)
           setPhase("invalid")
-          setEngine("connected")
+          report(true)
         } else {
           setPhase("unreachable")
-          setEngine("unreachable")
+          report(false)
           lastSent.current = null
         }
       },
@@ -166,7 +200,7 @@ export default function StudioDashboard() {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [form, trigger])
+  }, [form, trigger, report, supportedCodes])
 
   const recalculate = (immediate: boolean) =>
     setTrigger((current) => ({ id: current.id + 1, immediate }))
@@ -185,7 +219,51 @@ export default function StudioDashboard() {
 
   const loadForm = (next: StudioForm) => {
     setForm(next)
+    setRouteNotice(null)
     recalculate(true)
+  }
+
+  /** A currency change makes every displayed figure meaningless: drop it at once. */
+  const applyRouteChange = (next: StudioForm, routeNote: string | null) => {
+    if (next.sourceCurrency !== form.sourceCurrency || next.targetCurrency !== form.targetCurrency) {
+      setResult(null)
+      setResultRequest(null)
+    }
+    setForm(next)
+    setRouteNotice(routeNote)
+    recalculate(true)
+  }
+
+  const handleMarket = (side: "source" | "target", market: string, currency: string) => {
+    const change = changeMarket(form, side, market, currency)
+    applyRouteChange(change.form, change.notice)
+  }
+
+  const handleSwap = () => {
+    const change = swapMarkets(form)
+    applyRouteChange(change.form, change.notice)
+  }
+
+  // Same rate written the other way round: results stay valid and recalculate in the new quote.
+  const handleFlipQuote = () => {
+    setForm((current) => flipRateQuote(current))
+    recalculate(true)
+  }
+
+  const isSaved = savedSnapshot !== null && savedSnapshot === JSON.stringify(form)
+  const canSave = phase === "ready" && !pending && !isSaved
+
+  const handleSave = () => {
+    const id = saveAnalysis({ id: savedId, name: form.productName, form })
+    if (!id) {
+      setSaveFailed(true)
+      return
+    }
+    setSaveFailed(false)
+    setSavedId(id)
+    setSavedSnapshot(JSON.stringify(form))
+    // Keep the URL pointing at this analysis so a refresh or a shared bookmark reopens it.
+    window.history.replaceState(null, "", `/studio?analysis=${encodeURIComponent(id)}`)
   }
 
   const clearOverrides = () =>
@@ -199,16 +277,25 @@ export default function StudioDashboard() {
   ).length
   // Below xl the Setup form collapses; it opens itself when it needs attention.
   const setupOpen = setupExpanded || setupErrorCount > 0 || phase === "empty"
-  const showResults = result !== null && phase !== "unreachable"
+  // Never show figures for a different currency pair than the one on screen.
+  const routeMatches =
+    result !== null && result.sourceCurrency === form.sourceCurrency && result.targetCurrency === form.targetCurrency
+  const showResults = routeMatches && phase !== "unreachable"
 
   return (
     <div className="flex min-h-screen flex-col">
       <TopBar
         productName={form.productName.trim()}
         isDemo={isDemoForm(form)}
-        engine={engine}
         onLoadDemo={() => loadForm(DEMO_FORM)}
-        onReset={() => loadForm(emptyForm(form.sourceCurrency, form.targetCurrency))}
+        onReset={() => loadForm(emptyForm(form))}
+        save={{
+          label: isSaved ? "Saved" : savedId ? "Save changes" : "Save analysis",
+          saved: isSaved,
+          disabled: !canSave,
+          failed: saveFailed,
+          onSave: handleSave,
+        }}
       />
 
       <main className="mx-auto w-full max-w-screen-2xl flex-1 p-4 sm:p-6">
@@ -227,6 +314,10 @@ export default function StudioDashboard() {
                 errors={errors}
                 onChange={handleChange}
                 onBlur={handleBlur}
+                onMarket={handleMarket}
+                onSwap={handleSwap}
+                onFlipQuote={handleFlipQuote}
+                support={support}
                 onCalculate={() => recalculate(true)}
                 busy={pending}
               />
@@ -236,14 +327,37 @@ export default function StudioDashboard() {
           <div className="flex min-w-0 flex-col gap-5">
             <ProgressLine active={pending && result !== null} />
 
+            {notice && (
+              <p role="status" className="rounded-card border border-line bg-raised px-5 py-3 text-[13px] text-ink-2">
+                {notice}
+              </p>
+            )}
+            {routeNotice && (
+              <p
+                role="status"
+                className="flex items-start gap-3 rounded-card border border-line bg-raised px-5 py-3 text-[13px] text-ink-2"
+              >
+                <Icon.Swap className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <span className="flex-1">{routeNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setRouteNotice(null)}
+                  className="shrink-0 text-ink-3 hover:text-ink"
+                  aria-label="Dismiss"
+                >
+                  ×
+                </button>
+              </p>
+            )}
+
             {phase === "invalid" && (
-              <InvalidBanner fieldCount={errorCount} messages={messages} showingLastResults={result !== null} />
+              <InvalidBanner fieldCount={errorCount} messages={messages} showingLastResults={showResults} />
             )}
             {phase === "unreachable" && (
               <EngineUnreachable onRetry={() => recalculate(true)} retrying={pending} />
             )}
             {phase === "empty" && <EmptyState onLoadDemo={() => loadForm(DEMO_FORM)} />}
-            {!result && (phase === "loading" || (pending && phase !== "unreachable")) && (
+            {!showResults && (phase === "loading" || (pending && phase !== "unreachable")) && (
               <>
                 <span className="sr-only" role="status">Calculating scenarios…</span>
                 <ResultsSkeleton />
@@ -288,6 +402,8 @@ export default function StudioDashboard() {
                   <CostBreakdown scenario={result.scenarios[selected]} currency={result.targetCurrency} />
                   <BreakEvenPanel result={result} scenario={result.scenarios[selected]} />
                 </div>
+                <AnalystPanel request={resultRequest} />
+                <SensitivityPanel request={resultRequest} scenario={selected} />
               </div>
             )}
           </div>

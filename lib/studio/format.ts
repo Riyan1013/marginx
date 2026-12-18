@@ -51,7 +51,18 @@ export function formatPercent(value: number, digits = 1): string {
 }
 
 /** Exchange rates: up to `maxDigits` decimals, trailing zeros trimmed ("84", "60.89"). */
+/**
+ * An exchange rate. From 1 up: at most `maxDigits` decimals ("84", "60.89").
+ * Below 1: 4 significant digits, so small rates stay distinct ("0.01190", not "0.01").
+ */
 export function formatRate(value: number, maxDigits = 4): string {
+  if (value !== 0 && Math.abs(value) < 1) {
+    return new Intl.NumberFormat(LOCALE, {
+      maximumSignificantDigits: 4,
+      minimumSignificantDigits: 4,
+      useGrouping: false,
+    }).format(value)
+  }
   return new Intl.NumberFormat(LOCALE, {
     maximumFractionDigits: maxDigits,
     useGrouping: false,
@@ -81,7 +92,7 @@ export function formatInputNumber(text: string, kind: InputKind): string {
     }).format(value)
   }
   return new Intl.NumberFormat(LOCALE, {
-    maximumFractionDigits: kind === "rate" ? 10 : 6,
+    maximumFractionDigits: kind === "rate" ? 12 : 6,
     useGrouping: false,
   }).format(value)
 }

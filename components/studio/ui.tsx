@@ -98,6 +98,63 @@ export const Icon = {
       <circle cx="10" cy="17" r="2" />
     </Svg>
   ),
+  Grid: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+      <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+    </Svg>
+  ),
+  Bookmark: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M7 4h10v16l-5-3.5L7 20V4Z" />
+    </Svg>
+  ),
+  Sparkle: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2l5.5 1.8-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9L12 3.5Z" />
+    </Svg>
+  ),
+  Chart: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M4 20h16" />
+      <path d="M7 16v-4M12 16V7M17 16v-6" />
+    </Svg>
+  ),
+  Trash: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13" />
+    </Svg>
+  ),
+  Plus: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M12 5v14M5 12h14" />
+    </Svg>
+  ),
+  ArrowRight: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </Svg>
+  ),
+  Engine: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3" />
+    </Svg>
+  ),
+  Search: (p: IconProps) => (
+    <Svg {...p}>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m20 20-4.4-4.4" />
+    </Svg>
+  ),
+  /** Two opposed arrows: swap or flip. */
+  Swap: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M7 4 4 7l3 3M4 7h13M17 14l3 3-3 3M20 17H7" />
+    </Svg>
+  ),
 }
 
 // ---------------------------------------------------------------- layout

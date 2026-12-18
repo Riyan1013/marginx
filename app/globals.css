@@ -42,6 +42,10 @@
   --color-bd-platform: #f59e0b;
   --color-bd-payment: #f472b6;
 
+  /* Chart series (validated pair: dataviz reference dark slots 1-2, CVD dE 27.5 on surface) */
+  --color-viz-1: #338ced;
+  --color-viz-2: #e76624;
+
   /* Shape */
   --radius-card: 16px;
   --radius-input: 10px;

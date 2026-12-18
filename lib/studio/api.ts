@@ -3,7 +3,13 @@
  * rewrites /api/v1/* to the FastAPI backend (see next.config.ts), so no CORS.
  */
 
-import type { ApiErrorItem, StudioAnalysisRequest, StudioAnalysisResponse } from "@/types/studio"
+import type {
+  ApiErrorItem,
+  StudioAnalysisRequest,
+  StudioAnalysisResponse,
+  StudioSensitivityRequest,
+  StudioSensitivityResponse,
+} from "@/types/studio"
 import { type FieldErrors, errorsFromApi } from "./form"
 
 export const ANALYSIS_ENDPOINT = "/api/v1/studio/analysis"
@@ -48,5 +54,31 @@ export async function analyse(
     return { kind: "ok", data: (await response.json()) as StudioAnalysisResponse }
   } catch (error) {
     return isAbort(error) ? { kind: "aborted" } : { kind: "unreachable" }
+  }
+}
+
+export const SENSITIVITY_ENDPOINT = "/api/v1/studio/sensitivity"
+
+export type SensitivityOutcome =
+  | { kind: "ok"; data: StudioSensitivityResponse }
+  | { kind: "failed" }
+  | { kind: "aborted" }
+
+export async function fetchSensitivity(
+  request: StudioSensitivityRequest,
+  signal?: AbortSignal,
+): Promise<SensitivityOutcome> {
+  try {
+    const response = await fetch(SENSITIVITY_ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+      signal,
+      cache: "no-store",
+    })
+    if (!response.ok) return { kind: "failed" }
+    return { kind: "ok", data: (await response.json()) as StudioSensitivityResponse }
+  } catch (error) {
+    return isAbort(error) ? { kind: "aborted" } : { kind: "failed" }
   }
 }

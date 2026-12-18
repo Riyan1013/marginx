@@ -1,23 +1,46 @@
 import type { NumericField } from "@/types/studio"
-import { currencySymbol } from "@/lib/studio/format"
+import type { CurrencySupport } from "@/lib/studio/currencies"
+import { currencySymbol, formatRate, parseInputNumber } from "@/lib/studio/format"
 import type { FieldErrors, FieldPath, StudioForm } from "@/lib/studio/form"
-import { Button, Card, SectionLabel, TextInput } from "./ui"
+import { quotePair } from "@/lib/studio/quote"
+import { MarketSelect } from "./market-select"
+import { Button, Card, Icon, SectionLabel, TextInput } from "./ui"
 
 interface InputPanelProps {
   form: StudioForm
   errors: FieldErrors
   onChange: (path: FieldPath, value: string) => void
   onBlur: (path: FieldPath) => void
+  onMarket: (side: "source" | "target", market: string, currency: string) => void
+  onSwap: () => void
+  onFlipQuote: () => void
+  support: CurrencySupport | null
   onCalculate: () => void
   busy: boolean
 }
 
 /** The Setup card: product, currencies, exchange rate and the Base assumptions. */
-export function InputPanel({ form, errors, onChange, onBlur, onCalculate, busy }: InputPanelProps) {
+export function InputPanel({
+  form,
+  errors,
+  onChange,
+  onBlur,
+  onMarket,
+  onSwap,
+  onFlipQuote,
+  support,
+  onCalculate,
+  busy,
+}: InputPanelProps) {
   const source = form.sourceCurrency || "SRC"
   const target = form.targetCurrency || "TGT"
   const sourceSymbol = currencySymbol(source)
   const targetSymbol = currencySymbol(target)
+  // "1 {base} = rate {quoted}": written the way the user chose (market convention by default).
+  const { base: rateBase, quoted: rateQuoted } = quotePair(form.exchangeRateQuote, source, target)
+  const typedRate = parseInputNumber(form.base.exchangeRate)
+  const reverse =
+    typedRate !== null && typedRate > 0 ? `Same as 1 ${rateQuoted} = ${formatRate(1 / typedRate, 6)} ${rateBase}. ` : ""
 
   const base = (field: NumericField, props: { label: string; prefix?: string; suffix?: string; helper?: string }) => {
     const path: FieldPath = `base.${field}`
@@ -66,51 +89,70 @@ export function InputPanel({ form, errors, onChange, onBlur, onCalculate, busy }
 
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           <SectionLabel>Markets and currency</SectionLabel>
-          <div className="grid grid-cols-2 gap-3">
-            <TextInput
+          <div className="flex flex-col gap-1">
+            <MarketSelect
               id="input-sourceCurrency"
-              label="Source currency"
-              mono
-              maxLength={3}
-              value={form.sourceCurrency}
-              onChange={(value) => onChange("sourceCurrency", value.toUpperCase())}
-              onBlur={() => onBlur("sourceCurrency")}
+              label="Source market (where costs are paid)"
+              market={form.sourceMarket}
+              currency={form.sourceCurrency}
+              support={support}
               error={errors.sourceCurrency}
-              placeholder="INR"
+              onSelect={(market, currency) => onMarket("source", market, currency)}
             />
-            <TextInput
+            <div className="-my-1 flex justify-center">
+              <button
+                type="button"
+                onClick={onSwap}
+                aria-label="Swap source and target markets"
+                title="Swap source and target markets"
+                className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[12px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Icon.Swap className="h-3.5 w-3.5 rotate-90" />
+                Swap
+              </button>
+            </div>
+            <MarketSelect
               id="input-targetCurrency"
-              label="Target currency"
-              mono
-              maxLength={3}
-              value={form.targetCurrency}
-              onChange={(value) => onChange("targetCurrency", value.toUpperCase())}
-              onBlur={() => onBlur("targetCurrency")}
+              label="Target market (where it sells)"
+              market={form.targetMarket}
+              currency={form.targetCurrency}
+              support={support}
               error={errors.targetCurrency}
-              placeholder="USD"
+              onSelect={(market, currency) => onMarket("target", market, currency)}
             />
           </div>
 
           <div className="flex flex-col gap-1">
-            <label
-              htmlFor="input-base.exchangeRate"
-              className="text-[13px] font-medium leading-[18px] text-ink-2"
-            >
-              Exchange rate
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="input-base.exchangeRate"
+                className="text-[13px] font-medium leading-[18px] text-ink-2"
+              >
+                Exchange rate
+              </label>
+              <button
+                type="button"
+                onClick={onFlipQuote}
+                title={`Write the rate as 1 ${rateQuoted} = … ${rateBase}`}
+                className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Icon.Swap className="h-3.5 w-3.5" />
+                Write as 1 {rateQuoted}
+              </button>
+            </div>
             <div className="flex items-start gap-2">
-              <span className="whitespace-nowrap pt-2 font-mono text-sm text-ink-2">1 {target} =</span>
+              <span className="whitespace-nowrap pt-2 font-mono text-sm text-ink-2">1 {rateBase} =</span>
               <TextInput
                 id="input-base.exchangeRate"
-                ariaLabel={`Exchange rate: ${source} per 1 ${target}`}
+                ariaLabel={`Exchange rate: ${rateQuoted} per 1 ${rateBase}`}
                 numeric
                 className="flex-1"
                 value={form.base.exchangeRate}
                 onChange={(value) => onChange("base.exchangeRate", value)}
                 onBlur={() => onBlur("base.exchangeRate")}
                 error={errors["base.exchangeRate"]}
-                suffix={source}
-                helper={`Rate = units of ${source} per 1 ${target}. Manual entry.`}
+                suffix={rateQuoted}
+                helper={`${reverse}Manual entry.`}
               />
             </div>
           </div>

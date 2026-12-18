@@ -7,12 +7,15 @@
 
 import type {
   ApiErrorItem,
+  ExchangeRateQuote,
   NumericField,
   ScenarioKey,
   ScenarioOverrides,
   StudioAnalysisRequest,
 } from "@/types/studio"
+import { defaultMarketFor } from "@/lib/markets"
 import { type InputKind, formatInputNumber, parseInputNumber } from "./format"
+import { DEFAULT_QUOTE, conventionalQuote, flipQuote, invertRateText, quotePair } from "./quote"
 
 export const NUMERIC_FIELDS: readonly NumericField[] = [
   "productCost",
@@ -46,8 +49,14 @@ export type FieldValues = Record<NumericField, string>
 
 export interface StudioForm {
   productName: string
+  /** Market ids (ISO 3166 alpha-2): presentation only, never sent to the engine. */
+  sourceMarket: string
+  targetMarket: string
+  /** ISO 4217 codes: what the engine calculates with. */
   sourceCurrency: string
   targetCurrency: string
+  /** How every exchangeRate below is written. */
+  exchangeRateQuote: ExchangeRateQuote
   base: FieldValues
   best: FieldValues
   worst: FieldValues
@@ -74,12 +83,25 @@ export function blankValues(): FieldValues {
   }
 }
 
-/** A blank analysis that keeps the chosen currencies. */
-export function emptyForm(sourceCurrency = "INR", targetCurrency = "USD"): StudioForm {
+type Route = Pick<StudioForm, "sourceMarket" | "targetMarket" | "sourceCurrency" | "targetCurrency" | "exchangeRateQuote">
+
+const DEFAULT_ROUTE: Route = {
+  sourceMarket: "IN",
+  targetMarket: "US",
+  sourceCurrency: "INR",
+  targetCurrency: "USD",
+  exchangeRateQuote: DEFAULT_QUOTE,
+}
+
+/** A blank analysis that keeps the chosen markets, currencies and quote. */
+export function emptyForm(route: Route = DEFAULT_ROUTE): StudioForm {
   return {
     productName: "",
-    sourceCurrency,
-    targetCurrency,
+    sourceMarket: route.sourceMarket,
+    targetMarket: route.targetMarket,
+    sourceCurrency: route.sourceCurrency,
+    targetCurrency: route.targetCurrency,
+    exchangeRateQuote: route.exchangeRateQuote,
     base: blankValues(),
     best: blankValues(),
     worst: blankValues(),
@@ -117,21 +139,25 @@ export type BuildResult =
 
 const CURRENCY_PATTERN = /^[A-Z]{3}$/
 
-/** Turns the typed form into an API request, or explains why it cannot yet. */
-export function buildRequest(form: StudioForm): BuildResult {
+/**
+ * Turns the typed form into an API request, or explains why it cannot yet.
+ * `supported` (the engine's currency codes, when known) flags unsupported
+ * currencies before the request is sent; the backend checks again either way.
+ */
+export function buildRequest(form: StudioForm, supported: ReadonlySet<string> | null = null): BuildResult {
   if (NUMERIC_FIELDS.every((field) => form.base[field].trim() === "")) {
     return { kind: "empty" }
   }
 
   const errors: FieldErrors = {}
 
-  if (!CURRENCY_PATTERN.test(form.sourceCurrency)) {
-    errors.sourceCurrency = "Use a 3-letter currency code"
+  for (const side of ["sourceCurrency", "targetCurrency"] as const) {
+    const code = form[side]
+    if (!CURRENCY_PATTERN.test(code)) errors[side] = "Choose a market"
+    else if (supported && !supported.has(code)) errors[side] = `${code} is not supported by the engine yet`
   }
-  if (!CURRENCY_PATTERN.test(form.targetCurrency)) {
-    errors.targetCurrency = "Use a 3-letter currency code"
-  } else if (form.targetCurrency === form.sourceCurrency) {
-    errors.targetCurrency = "Must differ from the source currency"
+  if (!errors.targetCurrency && form.targetCurrency === form.sourceCurrency) {
+    errors.targetCurrency = `Both markets use ${form.sourceCurrency}. Pick markets with different currencies: the Studio models a sale across two currencies.`
   }
 
   const base: Partial<Record<NumericField, number>> = {}
@@ -169,6 +195,7 @@ export function buildRequest(form: StudioForm): BuildResult {
       ...(productName ? { productName } : {}),
       sourceCurrency: form.sourceCurrency,
       targetCurrency: form.targetCurrency,
+      exchangeRateQuote: form.exchangeRateQuote,
       base: base as StudioAnalysisRequest["base"],
       best,
       worst,
@@ -227,4 +254,123 @@ export function errorsFromApi(detail: ApiErrorItem[]): { errors: FieldErrors; me
     else if (!path) messages.push(friendly(item))
   }
   return { errors, messages }
+}
+
+// ---------------------------------------------------------------- route changes
+// Amounts are typed in a currency, so changing a currency invalidates them. These
+// helpers clear exactly what no longer has a meaning, and say what they cleared.
+
+const SOURCE_FIELDS: readonly NumericField[] = ["productCost", "otherFixedCosts"]
+const TARGET_FIELDS: readonly NumericField[] = ["sellingPrice", "shippingCost"]
+const SCENARIO_LIST: readonly ScenarioKey[] = ["base", "best", "worst"]
+
+function clearFields(form: StudioForm, fields: readonly NumericField[]): StudioForm {
+  const next = { ...form }
+  for (const scenario of SCENARIO_LIST) {
+    next[scenario] = { ...form[scenario] }
+    for (const field of fields) next[scenario][field] = ""
+  }
+  return next
+}
+
+function hasAny(form: StudioForm, fields: readonly NumericField[]): boolean {
+  return SCENARIO_LIST.some((scenario) => fields.some((field) => form[scenario][field].trim() !== ""))
+}
+
+function listLabels(fields: readonly NumericField[]): string {
+  const labels = fields.map((field) => FIELD_META[field].label.toLowerCase())
+  return labels.length <= 1 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`
+}
+
+export interface RouteChange {
+  form: StudioForm
+  /** What was cleared or kept, for a notice; null when nothing changed meaning. */
+  notice: string | null
+}
+
+/** Picks a new source or target market (and its currency). */
+export function changeMarket(form: StudioForm, side: "source" | "target", market: string, currency: string): RouteChange {
+  const marketKey = side === "source" ? "sourceMarket" : "targetMarket"
+  const currencyKey = side === "source" ? "sourceCurrency" : "targetCurrency"
+  const previous = form[currencyKey]
+  if (currency === previous) return { form: { ...form, [marketKey]: market }, notice: null }
+
+  const moneyFields = side === "source" ? SOURCE_FIELDS : TARGET_FIELDS
+  const clearedMoney = moneyFields.filter((field) => hasAny(form, [field]))
+  const clearedRate = hasAny(form, ["exchangeRate"])
+  const next = clearFields({ ...form, [marketKey]: market, [currencyKey]: currency }, [...moneyFields, "exchangeRate"])
+  next.exchangeRateQuote = conventionalQuote(next.sourceCurrency, next.targetCurrency)
+  const what = [
+    clearedMoney.length > 0 && `${listLabels(clearedMoney)} (entered in ${previous})`,
+    clearedRate && `the ${previous} exchange rate`,
+  ].filter(Boolean)
+  const notice =
+    what.length > 0
+      ? `${side === "source" ? "Source" : "Target"} currency is now ${currency}: cleared ${what.join(" and ")}.${
+          next.sourceCurrency === next.targetCurrency
+            ? ""
+            : ` Enter ${clearedMoney.length > 0 ? `amounts in ${currency} and ` : ""}the ${next.sourceCurrency}/${next.targetCurrency} rate.`
+        }`
+      : null
+  return { form: next, notice }
+}
+
+/**
+ * Swaps source and target. Costs and prices were in the other currency, so they
+ * are cleared. The Base exchange rate is the same pair, so it is kept and the
+ * quote flips with it ("1 USD = 84 INR" stays "1 USD = 84 INR"). Best and Worst
+ * rate overrides are cleared: a move that helped the old direction hurts the new
+ * one, so they would land in the wrong scenarios.
+ */
+export function swapMarkets(form: StudioForm): RouteChange {
+  const moneyFields = [...SOURCE_FIELDS, ...TARGET_FIELDS]
+  const cleared = moneyFields.filter((field) => hasAny(form, [field]))
+  const hadRateOverrides = form.best.exchangeRate.trim() !== "" || form.worst.exchangeRate.trim() !== ""
+  const swapped = clearFields(
+    {
+      ...form,
+      sourceMarket: form.targetMarket,
+      targetMarket: form.sourceMarket,
+      sourceCurrency: form.targetCurrency,
+      targetCurrency: form.sourceCurrency,
+      exchangeRateQuote: flipQuote(form.exchangeRateQuote),
+    },
+    moneyFields,
+  )
+  const next = {
+    ...swapped,
+    best: { ...swapped.best, exchangeRate: "" },
+    worst: { ...swapped.worst, exchangeRate: "" },
+  }
+  const pair = quotePair(next.exchangeRateQuote, next.sourceCurrency, next.targetCurrency)
+  const parts = [
+    `Costs are now in ${next.sourceCurrency} and sales in ${next.targetCurrency}.`,
+    cleared.length > 0 && `Cleared ${listLabels(cleared)}.`,
+    hadRateOverrides && "Cleared the Best and Worst exchange rates: a rate move that helped before now hurts.",
+    `The Base exchange rate is kept as 1 ${pair.base} = ${form.base.exchangeRate.trim() || "…"} ${pair.quoted}.`,
+  ]
+  const notice = cleared.length > 0 || hadRateOverrides ? parts.filter(Boolean).join(" ") : null
+  return { form: next, notice }
+}
+
+/** Writes every typed rate the other way round (1 / rate). Same rate, same results. */
+export function flipRateQuote(form: StudioForm): StudioForm {
+  const next = { ...form, exchangeRateQuote: flipQuote(form.exchangeRateQuote) }
+  for (const scenario of SCENARIO_LIST) {
+    next[scenario] = { ...form[scenario], exchangeRate: invertRateText(form[scenario].exchangeRate) }
+  }
+  return next
+}
+
+/** Fills in markets and quote for a form saved before they existed. */
+export function withRouteDefaults(
+  form: Omit<StudioForm, "sourceMarket" | "targetMarket" | "exchangeRateQuote"> & Partial<StudioForm>,
+): StudioForm {
+  return {
+    ...form,
+    sourceMarket: form.sourceMarket ?? defaultMarketFor(form.sourceCurrency)?.id ?? "",
+    targetMarket: form.targetMarket ?? defaultMarketFor(form.targetCurrency)?.id ?? "",
+    // Older saves were always written source-per-target: keep that meaning.
+    exchangeRateQuote: form.exchangeRateQuote ?? DEFAULT_QUOTE,
+  }
 }

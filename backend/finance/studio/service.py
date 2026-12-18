@@ -6,11 +6,24 @@ exchange rate.
 
 CONVENTIONS
 -----------
-``exchange_rate`` is units of SOURCE currency per one unit of TARGET currency
-("1 USD = 84 INR" is ``exchange_rate = 84``). Source-currency amounts convert
-to the target currency by DIVISION::
+``exchange_rate`` is written in one of two quotes (``quote``, see
+:mod:`.currencies`), so a user can type the rate the way the market quotes it:
 
-    converted = source_amount / exchange_rate
+* ``source_per_target`` (default): units of SOURCE per one unit of TARGET.
+  INR costs sold in USD at "1 USD = 84 INR" is ``exchange_rate = 84``.
+  Source-currency amounts convert to the target currency by DIVISION::
+
+      converted = source_amount / exchange_rate
+
+* ``target_per_source``: units of TARGET per one unit of SOURCE.
+  USD costs sold in INR at "1 USD = 84 INR" is ``exchange_rate = 84``.
+  Source-currency amounts convert by MULTIPLICATION::
+
+      converted = source_amount * exchange_rate
+
+Both describe the same conversion (one rate is the reciprocal of the other);
+the quote only decides which number the user types and in which terms the
+break-even rate, the cushion and the sensitivity steps are reported.
 
 Field currencies: ``product_cost`` and ``other_fixed_costs`` are in the source
 currency; ``shipping_cost`` and ``selling_price`` are in the target currency;
@@ -23,16 +36,21 @@ f = (platform_fee_percent + payment_fee_percent) / 100)
 Everything except the break-even exchange rate comes from the engine, fed the
 converted costs: total costs, net profit, margin and break-even price.
 
-Break-even exchange rate (net profit = 0)::
+Break-even exchange rate (net profit = 0), with D = x * (1 - f) - T::
 
-    x * (1 - f) - T - S / r = 0    =>    r* = S / (x * (1 - f) - T)
+    source_per_target:  D - S / r = 0    =>    r* = S / D
+    target_per_source:  D - S * r = 0    =>    r* = D / S
 
-It exists only when S > 0 and ``x * (1 - f) - T > 0``. If S = 0 it is not
-applicable (the exchange rate does not affect profit); if the denominator is
-not positive the scenario loses money at every exchange rate ("unreachable").
-The cushion is ``(r - r*) / r * 100``: the percentage by which the source
-currency could strengthen (r falling towards r*) before profit reaches zero.
-Negative when the scenario already loses money at the current rate.
+It exists only when S > 0 and D > 0. If S = 0 it is not applicable (the
+exchange rate does not affect profit); if D is not positive the scenario loses
+money at every exchange rate ("unreachable").
+
+The cushion is how far the rate can move AGAINST the seller, as a percentage of
+the current rate, before profit reaches zero (the source currency
+strengthening). Under ``source_per_target`` that is the rate falling:
+``(r - r*) / r * 100``; under ``target_per_source`` the rate rising:
+``(r* - r) / r * 100``. Negative when the scenario already loses money at the
+current rate.
 
 Status follows FINANCIAL-ENGINE section 12: PROFITABLE / BREAK_EVEN / LOSS,
 with a tolerance of 1e-9 * selling_price on net profit so floating-point
@@ -51,9 +69,11 @@ from typing import Literal
 
 from ..engine import BreakEvenPrice as _EngineBreakEvenPrice
 from ..engine import calculate_unit_economics
+from .currencies import ExchangeRateQuote
 
 __all__ = [
     "BreakEvenFx",
+    "DEFAULT_QUOTE",
     "BreakEvenPriceResult",
     "CostLine",
     "INPUT_FIELDS",
@@ -62,6 +82,7 @@ __all__ = [
     "ScenarioResult",
     "StudioAnalysis",
     "Summary",
+    "analyse_inputs",
     "analyse_scenarios",
 ]
 
@@ -70,6 +91,8 @@ Status = Literal["PROFITABLE", "BREAK_EVEN", "LOSS"]
 FxKind = Literal["rate", "unreachable", "not_applicable"]
 
 _STATUS_TOLERANCE = 1e-9  # relative to the selling price
+
+DEFAULT_QUOTE: ExchangeRateQuote = "source_per_target"
 
 
 class InvalidStudioInputError(ValueError):
@@ -149,6 +172,7 @@ class Summary:
 class StudioAnalysis:
     scenarios: dict[str, ScenarioResult]  # keys: best, base, worst
     summary: Summary
+    quote: ExchangeRateQuote = DEFAULT_QUOTE
 
 
 def analyse_scenarios(
@@ -156,6 +180,7 @@ def analyse_scenarios(
     base: ScenarioInputs,
     best_overrides: Mapping[str, float | None] | None,
     worst_overrides: Mapping[str, float | None] | None,
+    quote: ExchangeRateQuote = DEFAULT_QUOTE,
 ) -> StudioAnalysis:
     """Analyse Best, Base and Worst.
 
@@ -163,12 +188,15 @@ def analyse_scenarios(
     ``None`` value inherits from base (FINANCIAL-ENGINE section 13: only
     explicitly modified variables change).
 
-    :raises InvalidStudioInputError: unknown override field, or a non-finite or
-        non-positive exchange rate.
+    ``quote`` says how every scenario's ``exchange_rate`` is written.
+
+    :raises InvalidStudioInputError: unknown override field, unknown quote, or a
+        non-finite or non-positive exchange rate.
     :raises finance.engine.InvalidUnitEconomicsInputError: engine rules
         (negative costs or fees, non-positive price).
     :raises finance.engine.NonFiniteOutputError: float overflow.
     """
+    _validate_quote(quote)
     scenarios: dict[str, ScenarioResult] = {}
     for key, overrides in (
         ("best", best_overrides),
@@ -176,9 +204,21 @@ def analyse_scenarios(
         ("worst", worst_overrides),
     ):
         inputs, changed = _merge(base, overrides)
-        scenarios[key] = _analyse_one(key, inputs, changed)  # type: ignore[arg-type]
+        scenarios[key] = _analyse_one(key, inputs, changed, quote)  # type: ignore[arg-type]
 
-    return StudioAnalysis(scenarios=scenarios, summary=_summarise(scenarios))
+    return StudioAnalysis(scenarios=scenarios, summary=_summarise(scenarios), quote=quote)
+
+
+def analyse_inputs(
+    inputs: ScenarioInputs, key: ScenarioKey = "base", *, quote: ExchangeRateQuote = DEFAULT_QUOTE
+) -> ScenarioResult:
+    """Analyse one fully specified scenario (no override merging).
+
+    Same rules and errors as :func:`analyse_scenarios`; used by the
+    sensitivity analysis to re-run the engine with one variable changed.
+    """
+    _validate_quote(quote)
+    return _analyse_one(key, inputs, (), quote)
 
 
 def _merge(
@@ -206,14 +246,25 @@ def _validate_rate(rate: float) -> None:
         )
 
 
+def _validate_quote(quote: str) -> None:
+    if quote not in ("source_per_target", "target_per_source"):
+        raise InvalidStudioInputError(f"unknown exchange-rate quote {quote!r}")
+
+
+def _to_target(source_amount: float, rate: float, quote: ExchangeRateQuote) -> float:
+    """Convert a source-currency amount to the target currency (module docstring)."""
+    if quote == "source_per_target":
+        return source_amount / rate
+    return source_amount * rate
+
+
 def _analyse_one(
-    key: ScenarioKey, inputs: ScenarioInputs, changed: tuple[str, ...]
+    key: ScenarioKey, inputs: ScenarioInputs, changed: tuple[str, ...], quote: ExchangeRateQuote
 ) -> ScenarioResult:
     _validate_rate(inputs.exchange_rate)
 
-    # FX conversion: source amounts divided by the rate (units of source per target).
-    converted_product = inputs.product_cost / inputs.exchange_rate
-    converted_other = inputs.other_fixed_costs / inputs.exchange_rate
+    converted_product = _to_target(inputs.product_cost, inputs.exchange_rate, quote)
+    converted_other = _to_target(inputs.other_fixed_costs, inputs.exchange_rate, quote)
 
     engine = calculate_unit_economics(
         product_cost=converted_product,
@@ -255,7 +306,7 @@ def _analyse_one(
         profit_margin_percent=engine.profit_margin_percent,
         status=_status(engine.net_profit_per_unit, inputs.selling_price),
         break_even_price=_break_even_price(engine.break_even_selling_price),
-        break_even_fx=_break_even_fx(inputs),
+        break_even_fx=_break_even_fx(inputs, quote),
     )
 
 
@@ -274,7 +325,7 @@ def _break_even_price(engine_result: object) -> BreakEvenPriceResult:
     return BreakEvenPriceResult(possible=False, reason=engine_result.reason)  # type: ignore[attr-defined]
 
 
-def _break_even_fx(inputs: ScenarioInputs) -> BreakEvenFx:
+def _break_even_fx(inputs: ScenarioInputs, quote: ExchangeRateQuote) -> BreakEvenFx:
     source_costs = inputs.product_cost + inputs.other_fixed_costs
     if source_costs == 0:
         return BreakEvenFx(kind="not_applicable")
@@ -286,11 +337,17 @@ def _break_even_fx(inputs: ScenarioInputs) -> BreakEvenFx:
     if net_revenue_after_target_costs <= 0:
         return BreakEvenFx(kind="unreachable")
 
-    rate = source_costs / net_revenue_after_target_costs
+    if quote == "source_per_target":
+        rate = source_costs / net_revenue_after_target_costs
+    else:
+        rate = net_revenue_after_target_costs / source_costs
     if not math.isfinite(rate) or rate <= 0:
         return BreakEvenFx(kind="unreachable")
 
-    cushion = (inputs.exchange_rate - rate) / inputs.exchange_rate * 100
+    current = inputs.exchange_rate
+    # How far the rate can move against the seller (the source currency strengthening).
+    adverse_move = current - rate if quote == "source_per_target" else rate - current
+    cushion = adverse_move / current * 100
     return BreakEvenFx(kind="rate", rate=rate, cushion_percent=cushion)
 
 

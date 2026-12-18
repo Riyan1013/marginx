@@ -1,5 +1,6 @@
 import { SCENARIO_KEYS, type ScenarioResult, type StudioAnalysisResponse } from "@/types/studio"
 import { formatMoney, formatPercent, formatRate } from "@/lib/studio/format"
+import { adverseDirection, rateUnit } from "@/lib/studio/quote"
 import { SCENARIO_META } from "./scenario-meta"
 import { Card, Icon, SectionLabel, cx } from "./ui"
 
@@ -16,6 +17,9 @@ export function BreakEvenPanel({ result, scenario }: BreakEvenPanelProps) {
   const priceResult = scenario.breakEven.sellingPrice
   const fx = scenario.breakEven.exchangeRate
   const rate = scenario.inputs.exchangeRate
+  const unit = rateUnit(result.exchangeRateQuote, source, target) // e.g. "INR per USD"
+  // The engine's cushion is how far the rate can move against the seller (the source currency strengthening).
+  const [adverse, recovery] = adverseDirection(result.exchangeRateQuote) === "down" ? ["fall", "rise"] : ["rise", "fall"]
 
   const otherCushions = SCENARIO_KEYS.filter((key) => key !== scenario.key).map((key) => {
     const other = result.scenarios[key].breakEven.exchangeRate
@@ -54,7 +58,7 @@ export function BreakEvenPanel({ result, scenario }: BreakEvenPanelProps) {
           <>
             <div className="flex flex-wrap items-center gap-3">
               <span className="font-mono text-xl font-semibold tabular-nums">
-                {formatRate(fx.rate, 2)} <span className="text-sm font-medium text-ink-2">{source} per {target}</span>
+                {formatRate(fx.rate, 2)} <span className="text-sm font-medium text-ink-2">{unit}</span>
               </span>
               <span
                 className={cx(
@@ -70,8 +74,8 @@ export function BreakEvenPanel({ result, scenario }: BreakEvenPanelProps) {
             </div>
             <p className="text-sm text-ink-2 text-pretty">
               {fx.cushionPercent >= 0
-                ? `The ${source} could strengthen ${formatPercent(fx.cushionPercent)}, from ${formatRate(rate)} to ${formatRate(fx.rate, 2)} per ${target}, before this product starts losing money.`
-                : `Already below break-even. The ${source} would need to weaken from ${formatRate(rate)} to ${formatRate(fx.rate, 2)} per ${target} to break even.`}
+                ? `The ${unit} rate can ${adverse} ${formatPercent(fx.cushionPercent)}, from ${formatRate(rate)} to ${formatRate(fx.rate, 2)}, before this product starts losing money (a stronger ${source} makes ${source} costs dearer).`
+                : `Already below break-even. The ${unit} rate would need to ${recovery} from ${formatRate(rate)} to ${formatRate(fx.rate, 2)} to break even (a weaker ${source}).`}
             </p>
           </>
         ) : fx.kind === "not_applicable" ? (
