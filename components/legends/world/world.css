@@ -1089,3 +1089,59 @@ select.lgw-input option {
     --card-w: min(260px, 66vw);
   }
 }
+
+/* Dashboard panel: small static cards in a fan. */
+.lgd-fan .lg-stage {
+  --card-w: 140px;
+}
+
+/* Home guide: what Market Legends is for. */
+.lgw-h2 {
+  font-size: clamp(22px, 3.2vw, 28px);
+  font-weight: 700;
+  line-height: 1.2;
+  background: linear-gradient(180deg, #fbf0cf, #d9b25f);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.lgw-guide-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: 1px solid rgba(233, 200, 119, 0.3);
+  background: linear-gradient(145deg, rgba(233, 200, 119, 0.16), rgba(233, 200, 119, 0.03));
+  color: var(--gold-2);
+}
+
+.lgw-step {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 200, 119, 0.45);
+  background: radial-gradient(circle at 35% 30%, #3a2e14, #120e07);
+  color: var(--gold-2);
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 0 18px -6px rgba(233, 200, 119, 0.7);
+}
+
+.lgw-tier-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid rgba(236, 230, 214, 0.07);
+  font-size: 14px;
+}
+
+.lgw-tier-row:last-child {
+  border-bottom: 0;
+}

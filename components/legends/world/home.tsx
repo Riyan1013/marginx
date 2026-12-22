@@ -1,12 +1,16 @@
 "use client"
 
-/** Market Legends home: the latest card, the collection count and a large Forge button. */
+/**
+ * Market Legends home: the latest card, the collection count and a large Forge
+ * button, followed by a short guide to what Market Legends is for.
+ */
 
 import Link from "next/link"
 import { cardData } from "@/lib/legends/forge"
 import { destinationOf } from "@/lib/legends/destinations"
 import { type LegendRecord, isPersistent, shownImageId, useCollection, useImageUrl } from "@/lib/legends/store"
 import { LegendCard } from "../legend-card"
+import { HomeGuide } from "./home-guide"
 import { CardBack, Notice, TIER_LABEL, TIER_ORDER, TierDot, formatDate } from "./world-ui"
 
 export function LegendsHome() {
@@ -37,6 +41,7 @@ export function LegendsHome() {
         </Notice>
       )}
       {latest ? <WithCards latest={latest} cards={cards} /> : <Empty />}
+      <HomeGuide action={<ForgeButton />} />
     </div>
   )
 }
@@ -66,7 +71,10 @@ function Empty() {
           <ForgeButton />
         </div>
         <p className="lgw-small max-w-[52ch]">
-          Your collection is empty. Start from an analysis you saved in Scenario Studio, or type the figures in.
+          Your collection is empty. Start from an analysis you saved in Scenario Studio, or type the figures in.{" "}
+          <a href="#lgw-what" className="lgw-link">
+            What is this for?
+          </a>
         </p>
         <TierLadder />
       </div>
