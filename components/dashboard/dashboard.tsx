@@ -18,11 +18,13 @@ import { savedCaption } from "@/components/analyses/analysis-list"
 import { NewAnalysisLink } from "@/components/analyses/saved-analyses"
 import { ENGINE_STATUS_DOT, ENGINE_STATUS_TEXT, useEngineStatus } from "@/components/shell/engine-status"
 import { SCENARIO_META } from "@/components/studio/scenario-meta"
+import { LegendsDashboardPanel } from "@/components/legends/dashboard-panel"
 import { FxCurveChart, useSensitivity } from "@/components/studio/sensitivity-panel"
 import { Card, Icon, SectionLabel, Skeleton, StatusPill, STATUS_TEXT, cx } from "@/components/studio/ui"
 import { type AnalystStatus, useAnalystStatus } from "@/lib/analyst/api"
 import { type SavedAnalysis, useHydrated, useSavedAnalyses } from "@/lib/analyses/store"
 import { type EngineResult, useEngineResults } from "@/lib/analyses/use-engine-results"
+import { LEGENDS_ENABLED } from "@/lib/legends/config"
 import { DEMO_FORM } from "@/lib/studio/demo"
 import { type StudioForm, buildRequest } from "@/lib/studio/form"
 import { formatMoney, formatPercent, formatRate } from "@/lib/studio/format"
@@ -755,6 +757,8 @@ export default function Dashboard() {
       </div>
 
       <QuickAccess featured={featured} result={featuredResult} sensitivity={sensitivity.data} analyst={analyst} />
+
+      {LEGENDS_ENABLED && <LegendsDashboardPanel />}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2 [&>section]:h-full">
