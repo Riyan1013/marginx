@@ -12,7 +12,7 @@
  * when (and if) it loads, so the artwork never delays the card.
  */
 
-import { useEffect, useId, useRef, useState } from "react"
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react"
 import type { CategoryKey } from "@/lib/legends/categories"
 import type { LegendCardData } from "@/lib/legends/types"
 import { BackArt, CardDefs, FieldBase, FrontOverlay, H, W, WindowArt } from "./card-art"
@@ -27,6 +27,7 @@ export function LegendCard({
   art,
   revealing = false,
   interactive = true,
+  accent,
   onRevealEnd,
   onArtError,
 }: {
@@ -37,6 +38,8 @@ export function LegendCard({
   revealing?: boolean
   /** Tilt and moving foil. Turn off for grid thumbnails: one live card at a time. */
   interactive?: boolean
+  /** Destination-market accent colour (presentation only). */
+  accent?: string
   onRevealEnd?: () => void
   onArtError?: () => void
 }) {
@@ -77,7 +80,7 @@ export function LegendCard({
     return () => window.clearTimeout(timer)
   }, [revealing, onRevealEnd])
 
-  const summary = `${data.tierLabel} card for ${data.productName}, ${data.destination}. Score ${data.score.toFixed(1)} out of 100. Unit margin ${data.unitMarginPercent.toFixed(1)}%, before overheads and income tax. Margin after stress ${data.stressedMarginPercent.toFixed(1)}%. Freight ${data.freightSharePercent.toFixed(1)}% of the selling price.${data.sample ? " Sample data, not an engine result." : ""}${showArt && loaded === showArt ? " AI-generated artwork." : ""}`
+  const summary = `${data.tierLabel} card for ${data.productName}, ${data.destination}. Score ${data.score.toFixed(1)} out of 100. Unit margin ${data.unitMarginPercent.toFixed(1)}%, before overheads and income tax. Margin after stress ${data.stressedMarginPercent.toFixed(1)}%. Freight ${data.freightSharePercent.toFixed(1)}% of the selling price.${data.sample ? " Sample data, not an engine result." : ""}${data.estimated ? " Estimated figures." : ""}${showArt && loaded === showArt ? " AI-generated artwork." : ""}`
 
   return (
     <div
@@ -85,9 +88,11 @@ export function LegendCard({
       className={`lg-stage tier-${data.tier}${revealing ? " is-revealing" : ""}${interactive ? "" : " is-static"}`}
       role="img"
       aria-label={summary}
+      style={accent ? ({ "--mk": accent } as CSSProperties) : undefined}
     >
       <CardDefs p={p} t={theme} />
       <CardDefs p={`${p}b`} t={TIER_THEMES.legendary} />
+      {accent && <div className="lg-accent" aria-hidden="true" />}
       <div className="lg-burst" aria-hidden="true" />
       <div className="lg-shadow" aria-hidden="true" />
       <div className="lg-tilt">
@@ -112,7 +117,7 @@ export function LegendCard({
                 <div className="lg-glints" />
               </div>
               <svg className="lg-layer" viewBox={`0 0 ${W} ${H}`}>
-                <FrontOverlay p={p} t={theme} data={data} />
+                <FrontOverlay p={p} t={theme} data={data} accent={accent} />
               </svg>
               <div className="lg-glare" />
               <div className="lg-sweep" />

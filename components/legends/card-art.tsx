@@ -644,7 +644,7 @@ function ScoreMedallion({ p, t, score }: { p: string; t: TierTheme; score: numbe
   )
 }
 
-function NamePlate({ p, t, name, destination }: { p: string; t: TierTheme; name: string; destination: string }) {
+function NamePlate({ p, t, name, destination, accent }: { p: string; t: TierTheme; name: string; destination: string; accent?: string }) {
   const plate = "M98,410 H402 L424,428 V456 L402,474 H98 L76,456 V428 Z"
   const inner = "M102,416 H398 L416,431 V453 L398,468 H102 L84,453 V431 Z"
   // Cinzel caps run about 0.74 em per character; shrink long names to fit the plate.
@@ -656,12 +656,23 @@ function NamePlate({ p, t, name, destination }: { p: string; t: TierTheme; name:
       <path d={inner} fill={`url(#${p}-brass)`} />
       <path d={inner} fill="none" stroke={t.ink} strokeOpacity={0.8} strokeWidth={1.2} />
       <path d="M103,417.5 H397" stroke={t.ink} strokeOpacity={0.5} strokeWidth={1.5} />
-      {[[92, 442], [408, 442]].map(([x, y]) => (
-        <g key={x}>
-          <circle cx={x} cy={y} r={4.6} fill={`url(#${p}-gold)`} filter={`url(#${p}-bevel)`} />
-          <line x1={x - 2.6} y1={y + 2.6} x2={x + 2.6} y2={y - 2.6} stroke={t.ink} strokeWidth={1} />
-        </g>
-      ))}
+      {[[92, 442], [408, 442]].map(([x, y]) =>
+        accent ? (
+          // Destination market accent: two small jewels set in the plate.
+          <g key={x}>
+            <circle cx={x} cy={y} r={7.5} fill={accent} opacity={0.4} filter={`url(#${p}-blur6)`} />
+            <circle cx={x} cy={y} r={5.4} fill={`url(#${p}-gold)`} filter={`url(#${p}-bevel)`} />
+            <circle cx={x} cy={y} r={3.8} fill={accent} />
+            <circle cx={x} cy={y} r={3.8} fill="#000" opacity={0.25} />
+            <circle cx={x - 1.2} cy={y - 1.3} r={1.3} fill="#fff" opacity={0.85} />
+          </g>
+        ) : (
+          <g key={x}>
+            <circle cx={x} cy={y} r={4.6} fill={`url(#${p}-gold)`} filter={`url(#${p}-bevel)`} />
+            <line x1={x - 2.6} y1={y + 2.6} x2={x + 2.6} y2={y - 2.6} stroke={t.ink} strokeWidth={1} />
+          </g>
+        ),
+      )}
       <Engraved t={t} x={250} y={445} size={size} weight={700} spacing={0.6} textLength={estimated > 300 ? 300 : undefined}>
         {name}
       </Engraved>
@@ -762,14 +773,14 @@ function Fractures({ p }: { p: string }) {
 
 const percent = (v: number) => `${v.toFixed(1)}%`
 
-export function FrontOverlay({ p, t, data }: { p: string; t: TierTheme; data: LegendCardData }) {
+export function FrontOverlay({ p, t, data, accent }: { p: string; t: TierTheme; data: LegendCardData; accent?: string }) {
   const panelW = 128
   const gap = 12
   const x0 = (W - (panelW * 3 + gap * 2)) / 2
   return (
     <g>
       <rect width={W} height={H} fill={`url(#${p}-tierGlow)`} />
-      <Frame p={p} t={t} topLabel="MARGINX · MARKET LEGENDS" bottomLabel={data.sample ? "SAMPLE DATA" : "RULES V1"} />
+      <Frame p={p} t={t} topLabel="MARGINX · MARKET LEGENDS" bottomLabel={data.sample ? "SAMPLE DATA" : data.estimated ? "ESTIMATED · RULES V1" : "RULES V1"} />
       <ArchBezel p={p} t={t} />
       {t.ornament.sideGems ? (
         <>
@@ -783,7 +794,7 @@ export function FrontOverlay({ p, t, data }: { p: string; t: TierTheme; data: Le
         </>
       )}
       <ScoreMedallion p={p} t={t} score={data.score} />
-      <NamePlate p={p} t={t} name={data.productName} destination={data.destination} />
+      <NamePlate p={p} t={t} name={data.productName} destination={data.destination} accent={accent} />
       <TierTitle p={p} t={t} label={data.tierLabel} />
       <StatPanel p={p} t={t} x={x0} y={558} w={panelW} h={68} label="Unit margin" value={percent(data.unitMarginPercent)} />
       <StatPanel p={p} t={t} x={x0 + panelW + gap} y={558} w={panelW} h={68} label="After stress" value={percent(data.stressedMarginPercent)} />

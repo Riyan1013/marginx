@@ -11,6 +11,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { type ReactNode, type SVGProps, useState, useSyncExternalStore } from "react"
 import { Icon, cx } from "@/components/studio/ui"
+import { LegendsNavIcon } from "@/components/legends/nav-icon"
 import { LEGENDS_ENABLED } from "@/lib/legends/config"
 import {
   ENGINE_STATUS_DOT,
@@ -22,6 +23,7 @@ import {
 const NAV = [
   { href: "/", label: "Dashboard", short: "Dashboard", icon: Icon.Grid },
   { href: "/studio", label: "Scenario Studio", short: "Studio", icon: Icon.Tune },
+  ...(LEGENDS_ENABLED ? [{ href: "/legends", label: "Market Legends", short: "Legends", icon: LegendsNavIcon }] : []),
   { href: "/analyses", label: "Saved analyses", short: "Saved", icon: Icon.Bookmark },
 ] as const
 
