@@ -1,0 +1,349 @@
+/*
+ * Market Legends. Scoped to .lg-* classes; nothing here touches existing pages.
+ * Motion is transform and opacity only. Reduced motion is handled at the end.
+ *
+ * Reveal timeline (2.5 s): 0-36% crystal charges, 36-56% cracks,
+ * 56-80% the card flips, 80-100% it settles.
+ */
+
+/* ---------------------------------------------------------------- page */
+
+.lg-root {
+  --lg-bg: #050507;
+  position: relative;
+  min-height: 100dvh;
+  overflow-x: clip;
+  background:
+    radial-gradient(60% 45% at 50% 0%, rgba(120, 140, 190, 0.16), transparent 70%),
+    radial-gradient(40% 30% at 50% 58%, rgba(70, 220, 200, 0.06), transparent 75%),
+    radial-gradient(90% 60% at 50% 110%, rgba(0, 0, 0, 0.9), transparent 60%),
+    var(--lg-bg);
+  color: #ece6d6;
+}
+
+.lg-serif {
+  font-family: var(--font-cinzel), Georgia, serif;
+}
+
+/* ---------------------------------------------------------------- card */
+
+.lg-stage {
+  --card-w: min(400px, 84vw, calc((100dvh - 230px) * 0.714));
+  position: relative;
+  width: var(--card-w);
+  aspect-ratio: 5 / 7;
+  perspective: 1500px;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.lg-tilt,
+.lg-settle,
+.lg-flipper {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.lg-tilt {
+  transform: rotateY(calc(var(--tx, 0) * 13deg)) rotateX(calc(var(--ty, 0) * -11deg));
+  will-change: transform;
+}
+
+.lg-face,
+.lg-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: 5.2% / 3.714%;
+}
+
+.lg-face {
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translateZ(2px);
+  box-shadow:
+    0 1px 0 rgba(255, 236, 190, 0.18) inset,
+    0 0 0 1px rgba(0, 0, 0, 0.6),
+    0 28px 50px -12px rgba(0, 0, 0, 0.85),
+    0 10px 18px rgba(0, 0, 0, 0.55);
+}
+
+.lg-back {
+  transform: rotateY(180deg) translateZ(2px);
+}
+
+.lg-edge {
+  background: linear-gradient(135deg, #5e4519, #1e1406 45%, #6b4f1f 60%, #1a1105);
+}
+
+.lg-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Contact shadow under the card, moving against the tilt */
+.lg-shadow {
+  position: absolute;
+  left: 2%;
+  right: 2%;
+  bottom: -9%;
+  height: 16%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.95), rgba(0, 0, 0, 0.55) 45%, rgba(0, 0, 0, 0));
+  transform: translate(calc(var(--tx, 0) * -16px), calc(var(--ty, 0) * -6px)) scale(1.05);
+  filter: blur(8px);
+  opacity: 0.95;
+}
+
+/* Soft key light falling on the card from above, and its glow on the floor */
+.lg-stage::before {
+  content: "";
+  position: absolute;
+  inset: -22% -40% -10%;
+  background:
+    radial-gradient(45% 38% at 50% 40%, rgba(110, 200, 210, 0.12), transparent 70%),
+    radial-gradient(30% 10% at 50% 104%, rgba(233, 200, 119, 0.08), transparent 70%);
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- foil and light */
+
+.lg-foil {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lg-holo {
+  position: absolute;
+  inset: -60%;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(60, 255, 222, 0.75) 40%,
+    rgba(110, 150, 255, 0.7) 46%,
+    rgba(214, 110, 255, 0.75) 52%,
+    rgba(255, 210, 140, 0.6) 58%,
+    transparent 68%
+  );
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.2 + var(--ta, 0) * 0.26);
+  transform: translate3d(calc(var(--tx, 0) * -18%), calc(var(--ty, 0) * -18%), 0);
+}
+
+.lg-glints {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='1' seed='5'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 13 -9.7'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E");
+  background-size: 220px 220px;
+  /* screen, not color-dodge: dodge turned anti-aliased specks black on bright art */
+  mix-blend-mode: screen;
+  opacity: calc(0.18 + var(--ta, 0) * 0.55);
+}
+
+.lg-glare {
+  position: absolute;
+  inset: -50%;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 252, 240, 0.55), rgba(255, 252, 240, 0.12) 18%, transparent 38%);
+  mix-blend-mode: overlay;
+  opacity: calc(var(--ta, 0) * 0.85);
+  transform: translate3d(calc(var(--tx, 0) * 30%), calc(var(--ty, 0) * 30%), 0);
+}
+
+.lg-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 250, 230, 0.55) 48%, transparent 60%);
+  mix-blend-mode: overlay;
+  opacity: 0;
+  transform: translateX(-120%);
+}
+
+/* Back-face reveal parts start hidden */
+.lg-charge,
+.lg-cracks,
+.lg-flash {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.lg-burst {
+  position: absolute;
+  inset: -30%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(200, 255, 248, 0.55), rgba(120, 90, 255, 0.18) 55%, transparent 75%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- reveal */
+
+.is-revealing .lg-flipper {
+  animation: lg-flip 2.5s linear both;
+}
+
+.is-revealing .lg-settle {
+  animation: lg-settle 2.5s linear both;
+}
+
+.is-revealing .lg-charge {
+  animation: lg-charge 2.5s ease-in-out both;
+}
+
+.is-revealing .lg-cracks {
+  animation: lg-cracks 2.5s ease-out both;
+}
+
+.is-revealing .lg-flash {
+  animation: lg-flash 2.5s ease-out both;
+}
+
+.is-revealing .lg-burst {
+  animation: lg-burst 2.5s ease-out both;
+}
+
+.is-revealing .lg-sweep {
+  animation: lg-sweep 2.5s ease-in-out both;
+}
+
+.is-revealing .lg-shadow {
+  animation: lg-shadow 2.5s ease-in-out both;
+}
+
+@keyframes lg-flip {
+  0% { transform: rotateY(180deg) rotateZ(0deg); animation-timing-function: ease-in-out; }
+  40% { transform: rotateY(180deg) rotateZ(0deg); }
+  43% { transform: rotateY(180deg) rotateZ(1.4deg); }
+  46% { transform: rotateY(180deg) rotateZ(-1.6deg); }
+  49% { transform: rotateY(180deg) rotateZ(1.2deg); }
+  52% { transform: rotateY(180deg) rotateZ(-0.8deg); }
+  56% { transform: rotateY(180deg) rotateZ(0deg); animation-timing-function: cubic-bezier(0.55, 0, 0.25, 1); }
+  80% { transform: rotateY(-12deg) rotateZ(0deg); animation-timing-function: ease-out; }
+  90% { transform: rotateY(4deg) rotateZ(0deg); animation-timing-function: ease-in-out; }
+  100% { transform: rotateY(0deg) rotateZ(0deg); }
+}
+
+@keyframes lg-settle {
+  0% { transform: translateY(14%) scale(0.86); animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+  30% { transform: translateY(-2%) scale(0.95); }
+  56% { transform: translateY(-3%) scale(0.96); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+  80% { transform: translateY(-1%) scale(1.05); animation-timing-function: ease-out; }
+  92% { transform: translateY(0.4%) scale(0.99); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+@keyframes lg-charge {
+  0% { opacity: 0; transform: scale(0.4); }
+  14% { opacity: 0.55; transform: scale(0.8); }
+  22% { opacity: 0.35; transform: scale(0.75); }
+  32% { opacity: 0.9; transform: scale(1.05); }
+  40% { opacity: 1; transform: scale(1.25); }
+  54% { opacity: 1; transform: scale(1.7); }
+  60%, 100% { opacity: 0; transform: scale(1.9); }
+}
+
+@keyframes lg-cracks {
+  0%, 36% { opacity: 0; transform: scale(0.15); }
+  42% { opacity: 1; transform: scale(0.55); }
+  54% { opacity: 1; transform: scale(1); }
+  60%, 100% { opacity: 0; transform: scale(1.05); }
+}
+
+@keyframes lg-flash {
+  0%, 50% { opacity: 0; transform: scale(0.4); }
+  56% { opacity: 1; transform: scale(1); }
+  64%, 100% { opacity: 0; transform: scale(1.2); }
+}
+
+@keyframes lg-burst {
+  0%, 52% { opacity: 0; transform: scale(0.6); }
+  60% { opacity: 1; transform: scale(1); }
+  84%, 100% { opacity: 0; transform: scale(1.25); }
+}
+
+@keyframes lg-sweep {
+  0%, 80% { opacity: 0; transform: translateX(-120%); }
+  84% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(120%); }
+}
+
+@keyframes lg-shadow {
+  0% { opacity: 0.3; transform: scale(0.7); }
+  30%, 70% { opacity: 0.5; transform: scale(0.85); }
+  100% { opacity: 0.9; transform: scale(1.05); }
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.lg-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 200, 119, 0.45);
+  background: linear-gradient(180deg, rgba(40, 30, 12, 0.85), rgba(14, 10, 4, 0.9));
+  color: #f3e2b4;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 1px 0 rgba(255, 236, 190, 0.18) inset, 0 6px 18px rgba(0, 0, 0, 0.5);
+  transition: transform 150ms ease, opacity 150ms ease;
+}
+
+.lg-button:hover {
+  transform: translateY(-1px);
+}
+
+.lg-button:focus-visible {
+  outline: 2px solid #5ff0e2;
+  outline-offset: 3px;
+}
+
+.lg-fade-in {
+  animation: lg-fade-in 400ms ease-out both;
+}
+
+@keyframes lg-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-tilt {
+    transform: none;
+  }
+  .is-revealing .lg-flipper,
+  .is-revealing .lg-settle,
+  .is-revealing .lg-charge,
+  .is-revealing .lg-cracks,
+  .is-revealing .lg-flash,
+  .is-revealing .lg-burst,
+  .is-revealing .lg-sweep,
+  .is-revealing .lg-shadow {
+    animation: none;
+  }
+  .is-revealing .lg-tilt {
+    animation: lg-fade-in 300ms ease-out both;
+  }
+  .lg-holo {
+    transform: none;
+  }
+  .lg-button,
+  .lg-fade-in {
+    transition: none;
+    animation: none;
+  }
+}

@@ -11,6 +11,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { type ReactNode, type SVGProps, useState, useSyncExternalStore } from "react"
 import { Icon, cx } from "@/components/studio/ui"
+import { LEGENDS_ENABLED } from "@/lib/legends/config"
 import {
   ENGINE_STATUS_DOT,
   ENGINE_STATUS_TEXT,
@@ -229,6 +230,10 @@ function MobileHeader({ pathname }: { pathname: string }) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
+  // Market Legends is a full-screen world with its own exit: no app frame there.
+  if (LEGENDS_ENABLED && (pathname === "/legends" || pathname.startsWith("/legends/"))) {
+    return <EngineStatusProvider>{children}</EngineStatusProvider>
+  }
   return (
     <EngineStatusProvider>
       <div className="flex min-h-screen flex-col lg:flex-row">
