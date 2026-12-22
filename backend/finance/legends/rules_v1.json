@@ -1,0 +1,25 @@
+{
+  "version": "v1",
+  "stress": {
+    "freight_increase_percent": 50,
+    "selling_currency_weaken_percent": 5
+  },
+  "score": {
+    "stressed_margin": { "points": 43.75, "zero_at_percent": 0, "full_at_percent": 15 },
+    "base_margin": { "points": 37.5, "zero_at_percent": 0, "full_at_percent": 25 },
+    "freight_share": { "points": 18.75, "zero_at_percent": 35, "full_at_percent": 10 }
+  },
+  "tiers": [
+    { "key": "common", "label": "Common", "min_score": 0 },
+    { "key": "uncommon", "label": "Uncommon", "min_score": 35 },
+    { "key": "rare", "label": "Rare", "min_score": 55 },
+    { "key": "epic", "label": "Epic", "min_score": 70 },
+    { "key": "legendary", "label": "Legendary", "min_score": 85 }
+  ],
+  "unstable_label": "Unstable",
+  "limits": {
+    "stress_loss_max_tier": "uncommon",
+    "estimated_max_tier": "rare",
+    "legendary_min_stressed_margin_percent": 8
+  }
+}
