@@ -16,10 +16,11 @@ from ..studio import service as studio_service
 from ..studio.currencies import ExchangeRateQuote
 from ..studio.schemas import BaseInputs, CurrencyCode
 from .adapter import ForgeInput, Forged, InputSource
+from .artwork import Category
 from .reasons import PART_LABELS, limit_message, part_message, stress_message, tier_reasons
 from .rules import LimitKey, TierKey
 
-__all__ = ["ForgeRequest", "ForgeResponse", "to_response"]
+__all__ = ["ArtworkRequest", "ForgeRequest", "ForgeResponse", "to_response"]
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -71,6 +72,18 @@ class ForgeRequest(_Model):
             figures_confirmed=self.figures_confirmed,
             input_source=self.input_source,
         )
+
+
+class ArtworkRequest(_Model):
+    """Everything the artwork service may see: a category and a short description.
+
+    No price, cost, margin or customer field exists, and extra fields are
+    rejected. The description is cleaned again before it is sent (see
+    finance.legends.artwork.clean_description).
+    """
+
+    category: Category
+    description: Annotated[str, Field(max_length=120)] | None = None
 
 
 # --------------------------------------------------------------------------

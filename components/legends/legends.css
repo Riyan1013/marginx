@@ -75,7 +75,7 @@
 }
 
 .lg-edge {
-  background: linear-gradient(135deg, #5e4519, #1e1406 45%, #6b4f1f 60%, #1a1105);
+  background: var(--edge-bg, linear-gradient(135deg, #5e4519, #1e1406 45%, #6b4f1f 60%, #1a1105));
 }
 
 .lg-layer {
@@ -133,7 +133,7 @@
     transparent 68%
   );
   mix-blend-mode: color-dodge;
-  opacity: calc(0.2 + var(--ta, 0) * 0.26);
+  opacity: calc((0.2 + var(--ta, 0) * 0.26) * var(--foil, 1));
   transform: translate3d(calc(var(--tx, 0) * -18%), calc(var(--ty, 0) * -18%), 0);
 }
 
@@ -144,7 +144,7 @@
   background-size: 220px 220px;
   /* screen, not color-dodge: dodge turned anti-aliased specks black on bright art */
   mix-blend-mode: screen;
-  opacity: calc(0.18 + var(--ta, 0) * 0.55);
+  opacity: calc((0.18 + var(--ta, 0) * 0.55) * var(--glint, 1));
 }
 
 .lg-glare {
@@ -183,6 +183,93 @@
   background: radial-gradient(closest-side, rgba(200, 255, 248, 0.55), rgba(120, 90, 255, 0.18) 55%, transparent 75%);
   opacity: 0;
   pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- tiers
+ * Foil and sparkle rise with the tier; the edge matches the frame metal. */
+
+.tier-legendary { --foil: 1; --glint: 1; }
+.tier-epic {
+  --foil: 0.85;
+  --glint: 0.85;
+  --edge-bg: linear-gradient(135deg, #6a3428, #1e0a08 45%, #7a4232, #1a0806);
+}
+.tier-rare {
+  --foil: 0.55;
+  --glint: 0.6;
+  --edge-bg: linear-gradient(135deg, #5a6470, #14181e 45%, #6c7684, #101418);
+}
+.tier-uncommon {
+  --foil: 0.3;
+  --glint: 0.35;
+  --edge-bg: linear-gradient(135deg, #6a4020, #1a0e05 45%, #7a4c26, #160c04);
+}
+.tier-common {
+  --foil: 0.1;
+  --glint: 0.12;
+  --edge-bg: linear-gradient(135deg, #4a4d50, #121314 45%, #55595c, #0e0f10);
+}
+.tier-unstable {
+  --foil: 0.05;
+  --glint: 0.06;
+  --edge-bg: linear-gradient(135deg, #3a2622, #0a0505 45%, #4a2a20, #080404);
+}
+
+/* ---------------------------------------------------------------- window artwork */
+
+/* The AI artwork fades in over the emblem once loaded, and shifts against the
+ * tilt (the window is deeper than the frame). The emblem moves a little less. */
+.lg-art {
+  opacity: 0;
+  transition: opacity 700ms ease;
+  transform: translate(calc(var(--tx, 0) * -10px), calc(var(--ty, 0) * -10px));
+}
+
+.lg-art.is-ready {
+  opacity: 1;
+}
+
+.lg-emblem {
+  transform: translate(calc(var(--tx, 0) * -5px), calc(var(--ty, 0) * -5px));
+}
+
+.tier-unstable .lg-art {
+  filter: saturate(0.45) brightness(0.62) contrast(1.15) sepia(0.25);
+}
+
+.tier-common .lg-art {
+  filter: saturate(0.8);
+}
+
+/* Light running along the metal edges: the side that tilts towards the viewer catches it. */
+.lg-rim {
+  opacity: 0;
+}
+
+.lg-rim-l {
+  opacity: calc(var(--ta, 0) * max(0, var(--tx, 0) * -1) * 0.9);
+}
+
+.lg-rim-r {
+  opacity: calc(var(--ta, 0) * max(0, var(--tx, 0)) * 0.9);
+}
+
+.lg-rim-t {
+  opacity: calc(var(--ta, 0) * max(0, var(--ty, 0) * -1) * 0.9);
+}
+
+/* Unstable: the ember in the cracks breathes unevenly. */
+.lg-ember {
+  animation: lg-ember 3.2s ease-in-out infinite;
+}
+
+@keyframes lg-ember {
+  0%, 100% { opacity: 1; }
+  18% { opacity: 0.55; }
+  24% { opacity: 0.95; }
+  52% { opacity: 0.4; }
+  60% { opacity: 0.85; }
+  78% { opacity: 0.6; }
 }
 
 /* ---------------------------------------------------------------- reveal */
@@ -319,6 +406,99 @@
   to { opacity: 1; transform: none; }
 }
 
+/* ---------------------------------------------------------------- preview gallery */
+
+/* Static thumbnails: no tilt, and page scrolling still works when a finger starts on a card. */
+.lg-stage.is-static {
+  touch-action: auto;
+}
+
+.lg-stage.is-static::before {
+  display: none;
+}
+
+.lg-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 16px;
+  list-style: none;
+  padding: 0;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (min-width: 640px) {
+  .lg-gallery {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-width: 760px;
+  }
+}
+
+@media (min-width: 1100px) {
+  .lg-gallery {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    max-width: none;
+  }
+}
+
+.lg-thumb {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 6px 12px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: transform 180ms ease, border-color 180ms ease;
+}
+
+.lg-thumb .lg-stage {
+  --card-w: 100%;
+  max-width: 200px;
+}
+
+.lg-thumb:hover {
+  transform: translateY(-3px);
+}
+
+.lg-thumb[aria-pressed="true"] {
+  border-color: rgba(233, 200, 119, 0.45);
+  background: rgba(233, 200, 119, 0.04);
+}
+
+.lg-thumb:focus-visible {
+  outline: 2px solid #5ff0e2;
+  outline-offset: 3px;
+}
+
+.lg-thumb-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: #9c968a;
+}
+
+.lg-thumb-label .lg-serif {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ece0c0;
+}
+
+.lg-chip {
+  border-radius: 999px;
+  border: 1px solid rgba(236, 224, 192, 0.18);
+  padding: 4px 10px;
+  color: #cfc6b0;
+}
+
 /* ---------------------------------------------------------------- reduced motion */
 
 @media (prefers-reduced-motion: reduce) {
@@ -338,12 +518,24 @@
   .is-revealing .lg-tilt {
     animation: lg-fade-in 300ms ease-out both;
   }
-  .lg-holo {
+  .lg-holo,
+  .lg-art,
+  .lg-emblem {
     transform: none;
   }
+  .lg-art {
+    transition: none;
+  }
+  .lg-ember {
+    animation: none;
+  }
   .lg-button,
-  .lg-fade-in {
+  .lg-fade-in,
+  .lg-thumb {
     transition: none;
     animation: none;
+  }
+  .lg-thumb:hover {
+    transform: none;
   }
 }

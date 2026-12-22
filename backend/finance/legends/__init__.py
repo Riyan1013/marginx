@@ -10,7 +10,8 @@ Modules:
     adapter   -- engine adapter: base run, stress case, measures
     reasons   -- plain-language reasons for the tier
     schemas   -- request/response models (inputs in, results out)
-    routes    -- POST /api/v1/legends/forge
+    artwork   -- card artwork from Cloudflare Workers AI (category + description only)
+    routes    -- POST /api/v1/legends/forge, POST /api/v1/legends/artwork
 """
 
 from fastapi import FastAPI
