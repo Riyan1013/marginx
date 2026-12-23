@@ -237,24 +237,35 @@ def test_feature_switch_is_a_code_constant_and_off():
     assert COST_MODEL_ENABLED is False
 
 
-def test_nothing_outside_the_package_and_its_tests_uses_it():
-    """Stage 1 is dark: no route, Studio, Legends or saved-analysis code
-    imports the cost model."""
-    offenders = []
+def _importers(package: str) -> set[str]:
+    """Backend files that import ``package``, in any form."""
+    found = set()
     for path in BACKEND.rglob("*.py"):
         rel = path.relative_to(BACKEND).as_posix()
-        if rel.startswith((".venv/", "finance/calc/costmodel/", "tests/calc/")):
+        if rel.startswith(".venv/"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             names = []
             if isinstance(node, ast.Import):
                 names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module]
-            if any("costmodel" in name for name in names):
-                offenders.append(rel)
-    assert offenders == []
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
+            if any(package in name.split(".") for name in names):
+                found.add(rel)
+    return found
+
+
+def test_only_the_full_costs_preview_uses_it():
+    """No Studio, Legends or saved-analysis code imports the cost model. The
+    one user is the preview package, which only main.py loads (behind the
+    switch, see tests/fullcosts)."""
+    allowed = ("finance/calc/costmodel/", "tests/calc/", "finance/fullcosts/", "tests/fullcosts/")
+    assert [rel for rel in sorted(_importers("costmodel")) if not rel.startswith(allowed)] == []
+    assert {rel for rel in _importers("fullcosts") if not rel.startswith("tests/")} - {
+        rel for rel in _importers("fullcosts") if rel.startswith("finance/fullcosts/")
+    } == {"main.py"}
 
 
 def test_the_evaluator_never_imports_the_legacy_engine():

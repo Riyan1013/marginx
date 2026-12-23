@@ -1,0 +1,298 @@
+"use client"
+
+import Link from "next/link"
+import { useEffect, useMemo, useState } from "react"
+import { useEngineStatus } from "@/components/shell/engine-status"
+import { EngineUnreachable, InvalidBanner, LastValidBadge, ProgressLine, RateLimitNotice, ResultsSkeleton } from "@/components/studio/states"
+import { Button, Card, Icon, cx } from "@/components/studio/ui"
+import { evaluateFullCosts } from "@/lib/costmodel/api"
+import {
+  type FieldKey,
+  type FullErrors,
+  type FullForm,
+  type NumericKey,
+  type TypedFields,
+  NOTICE,
+  SELLING_METHODS,
+  blankForm,
+  buildFullRequest,
+  changeHomeCurrency,
+  changeRateIncludesMargin,
+  exampleForm,
+  labelFor,
+  localToday,
+  pinFull,
+  resolveFull,
+  switchMethod,
+} from "@/lib/costmodel/form"
+import type { FullCostsResponse, SellingMethod } from "@/lib/costmodel/types"
+import type { NumberStyle } from "@/lib/studio/number-input"
+import { setNumberStyle, useNumberStyle } from "@/lib/studio/number-style"
+import { ChoiceCards } from "./choice-cards"
+import { FullCostsForm } from "./full-costs-form"
+import { Assumptions, CostLines, Headline, NotYourCost, ProfitSteps } from "./full-costs-results"
+
+type Phase = "empty" | "missing" | "loading" | "ready" | "invalid" | "limited" | "off" | "unreachable"
+
+interface Status {
+  phase: Phase
+  /** Wrong or refused values. */
+  errors: FullErrors
+  messages: string[]
+  missing: FieldKey[]
+  retryAfterSeconds: number
+}
+
+const CALM: Status = { phase: "empty", errors: {}, messages: [], missing: [], retryAfterSeconds: 0 }
+const TYPING_DEBOUNCE_MS = 400
+
+/** Scenario Studio, Full costs (Preview): one product, every cost, one result. */
+export function FullCosts() {
+  const [form, setForm] = useState<FullForm>(() => blankForm(null))
+  const [typed, setTyped] = useState<TypedFields>({})
+  const numberStyle = useNumberStyle()
+  const resolved = useMemo(() => resolveFull(form, typed, numberStyle), [form, typed, numberStyle])
+  const built = useMemo(() => buildFullRequest(form, resolved), [form, resolved])
+  // Recalculate only when what would be sent changes.
+  const builtKey = JSON.stringify(built)
+  const [trigger, setTrigger] = useState({ id: 0, immediate: true })
+  const [status, setStatus] = useState<Status>(CALM)
+  const [pending, setPending] = useState(false)
+  const [result, setResult] = useState<FullCostsResponse | null>(null)
+  /** What the shown result was calculated from. */
+  const [resultKey, setResultKey] = useState("")
+  const [notice, setNotice] = useState<string | null>(null)
+  // Blank fields are only marked as errors once the user asks for a result.
+  const [asked, setAsked] = useState(false)
+  const { report } = useEngineStatus()
+
+  const recalculate = (immediate: boolean) => setTrigger((current) => ({ id: current.id + 1, immediate }))
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = window.setTimeout(
+      async () => {
+        const next = JSON.parse(builtKey) as ReturnType<typeof buildFullRequest>
+        if (next.kind !== "ok") {
+          setPending(false)
+          setStatus({
+            ...CALM,
+            phase: next.kind,
+            errors: next.kind === "invalid" ? next.errors : {},
+            missing: next.kind === "empty" ? [] : next.missing,
+          })
+          if (next.kind === "empty") setResult(null)
+          return
+        }
+        setPending(true)
+        setStatus((current) => (current.phase === "ready" ? current : { ...CALM, phase: "loading" }))
+        const outcome = await evaluateFullCosts(next.request, controller.signal)
+        if (outcome.kind === "aborted") return
+        setPending(false)
+        report(outcome.kind !== "unreachable")
+        if (outcome.kind === "ok") {
+          setResult(outcome.data)
+          setResultKey(builtKey)
+          setStatus({ ...CALM, phase: "ready" })
+        } else if (outcome.kind === "invalid") {
+          setStatus({ ...CALM, phase: "invalid", errors: outcome.errors, messages: outcome.messages })
+        } else if (outcome.kind === "limited") {
+          setStatus({ ...CALM, phase: "limited", messages: [outcome.message], retryAfterSeconds: outcome.retryAfterSeconds })
+        } else {
+          setStatus({ ...CALM, phase: outcome.kind })
+        }
+      },
+      trigger.immediate ? 0 : TYPING_DEBOUNCE_MS,
+    )
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [builtKey, trigger, report])
+
+  // After a rate limit, recalculate once the wait is over.
+  useEffect(() => {
+    if (status.phase !== "limited") return
+    const timer = window.setTimeout(() => recalculate(true), status.retryAfterSeconds * 1000)
+    return () => window.clearTimeout(timer)
+  }, [status])
+
+  /** Replaces the form at once (a method switch, a currency, an example). */
+  const apply = (next: { form: FullForm; typed: TypedFields }) => {
+    setForm(next.form)
+    setTyped(next.typed)
+    recalculate(true)
+  }
+
+  const chooseMethod = (method: SellingMethod) => {
+    const change = switchMethod(form, typed, resolved.values, method, localToday())
+    setNotice(change.notice)
+    setAsked(false)
+    setResult(null) // never show one way of selling's figures under another
+    apply(change)
+  }
+
+  const load = (next: FullForm) => {
+    setNotice(null)
+    setAsked(false)
+    apply({ form: next, typed: {} })
+  }
+
+  const typeNumber = (key: NumericKey, text: string) => {
+    setTyped((current) => ({ ...current, [key]: { text, editing: true } }))
+    // Typing a rate is entering it today.
+    if (key === "exchangeRate") setForm((current) => ({ ...current, rateEnteredOn: localToday() }))
+    recalculate(false)
+  }
+
+  const blurNumber = (key: NumericKey) =>
+    setTyped((current) => {
+      const entry = current[key]
+      return entry?.editing ? { ...current, [key]: { ...entry, editing: false } } : current
+    })
+
+  const changeNumberStyle = (style: NumberStyle, keep?: NumericKey) => {
+    if (style === numberStyle) return
+    const pinned = pinFull(form, typed, resolved, keep)
+    setForm(pinned.form)
+    setTyped(pinned.typed)
+    setNumberStyle(style)
+  }
+
+  const method = form.method
+  const errors: FullErrors = { ...status.errors }
+  if (asked) for (const key of status.missing) errors[key] = key === "price" || key === "exchangeRate" ? "Required" : "Required. Type 0 if there is none."
+  const showResult = result !== null && result.sellingMethod === method && status.phase !== "unreachable" && status.phase !== "off"
+  const stale = status.phase !== "ready" || pending || resultKey !== builtKey
+  const errorCount = Object.keys(errors).length
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-20 flex min-h-16 w-full flex-wrap items-center justify-between gap-4 border-b border-line bg-surface/95 px-4 py-3 backdrop-blur sm:px-6">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[13px]">
+          <Link href="/" className="text-ink-3 hover:text-ink-2">
+            MarginX
+          </Link>
+          <span className="text-ink-3">/</span>
+          <span className="text-ink-2">Scenario Studio</span>
+          <span className="text-ink-3">/</span>
+          <span className="truncate font-medium text-ink">Full costs</span>
+          <span className="rounded-full border border-line bg-raised px-3 py-1 text-[11px] font-semibold tracking-[0.06em] text-ink-2">
+            Preview
+          </span>
+        </nav>
+        {method && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => load(exampleForm(method, localToday()))}>Load example</Button>
+            <Button onClick={() => load(blankForm(method, localToday()))}>Reset</Button>
+          </div>
+        )}
+      </header>
+
+      <main className="mx-auto flex w-full max-w-screen-2xl flex-1 flex-col gap-5 p-4 sm:p-6">
+        <ProgressLine active={pending && result !== null} />
+        <p className="flex items-start gap-3 rounded-card border border-warn/30 bg-warn-tint px-5 py-3 text-sm text-ink">
+          <Icon.Warning className="mt-0.5 h-4 w-4 text-warn" />
+          {NOTICE}
+        </p>
+
+        <Card>
+          <ChoiceCards
+            legend="How do you sell?"
+            name="selling-method"
+            options={SELLING_METHODS}
+            value={method}
+            onChange={chooseMethod}
+            columns="md:grid-cols-2"
+          />
+        </Card>
+
+        {notice && (
+          <p role="status" className="flex items-start gap-3 rounded-card border border-line bg-raised px-5 py-3 text-[13px] text-ink-2">
+            <Icon.Swap className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+            {notice}
+          </p>
+        )}
+
+        {method && (
+          <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
+            <FullCostsForm
+              form={form}
+              resolved={resolved}
+              errors={errors}
+              numberStyle={numberStyle}
+              busy={pending}
+              onNumberStyle={changeNumberStyle}
+              onNumber={typeNumber}
+              onBlur={blurNumber}
+              onSet={(change) => {
+                setForm((current) => ({ ...current, ...change }))
+                recalculate(false)
+              }}
+              onHomeCurrency={(currency) => apply(changeHomeCurrency(form, typed, currency))}
+              onIncludesMargin={(on) => apply(changeRateIncludesMargin(form, typed, on))}
+              onCalculate={() => {
+                setAsked(true)
+                recalculate(true)
+              }}
+            />
+
+            <div className="flex min-w-0 flex-col gap-5">
+              {status.phase === "empty" && (
+                <Card className="flex flex-col items-center gap-3 py-12 text-center">
+                  <h2 className="text-base font-semibold">See your profit after every cost you enter</h2>
+                  <p className="max-w-md text-sm text-ink-2">Fill in your figures, or start from example figures and change them.</p>
+                  <Button onClick={() => load(exampleForm(method, localToday()))}>Load example figures</Button>
+                </Card>
+              )}
+              {status.phase === "missing" && !asked && (
+                <p role="status" className="rounded-card border border-line bg-raised px-5 py-3 text-[13px] text-ink-2">
+                  Still needed: {status.missing.map((key) => labelFor(key, form)).join(", ")}. Type 0 for a cost you do not have.
+                </p>
+              )}
+              {(status.phase === "invalid" || (status.phase === "missing" && asked)) && (
+                <InvalidBanner fieldCount={errorCount} messages={status.messages} showingLastResults={showResult} />
+              )}
+              {status.phase === "limited" && <RateLimitNotice message={status.messages[0]} />}
+              {status.phase === "unreachable" && <EngineUnreachable onRetry={() => recalculate(true)} retrying={pending} />}
+              {status.phase === "off" && (
+                <Card role="alert" className="flex flex-col items-center gap-2 py-12 text-center">
+                  <h2 className="text-base font-semibold">Full costs is switched off on the server</h2>
+                  <p className="max-w-md text-sm text-ink-2">Quick estimate still works.</p>
+                </Card>
+              )}
+              {status.phase === "loading" && !showResult && (
+                <>
+                  <span className="sr-only" role="status">Calculating…</span>
+                  <ResultsSkeleton />
+                </>
+              )}
+
+              {showResult && result && (
+                <div
+                  aria-live="polite"
+                  aria-busy={pending}
+                  className={cx("flex flex-col gap-5 transition-opacity duration-200", stale && "opacity-60")}
+                >
+                  {(status.phase === "invalid" || status.phase === "missing" || status.phase === "limited") && <LastValidBadge />}
+                  <Headline data={result} />
+                  <ProfitSteps data={result} />
+                  <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+                    <CostLines data={result} />
+                    <div className="flex flex-col gap-5">
+                      <NotYourCost data={result} />
+                      <Assumptions data={result} />
+                    </div>
+                  </div>
+                </div>
+              )}
+              <p className="text-[13px] text-ink-3">
+                Not in this preview: saving, sensitivity, the AI Analyst and Market Legends cards. They still work with the Quick estimate. The break-even exchange rate is not shown here yet.
+              </p>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}

@@ -815,6 +815,14 @@ no API route, no UI, and no change to Studio, Legends or saved analyses.
 - **The feature switch is a code constant, `COST_MODEL_ENABLED = False`**, not an environment
   variable. Stage 1 has nothing that reads it except a test that it is off.
 
+**Preview (stage 3, built, switched off).** `backend/finance/fullcosts/` adds one route,
+`POST /api/v1/cost-model/evaluate`, registered only while `COST_MODEL_ENABLED` is true. It takes inputs
+only, shares the Studio rate limit, and returns the result, cost lines, reasons, versions and today's
+quick estimate for the same basic inputs. The screen is `components/costmodel/` and `lib/costmodel/`,
+with its own switch in `lib/costmodel/config.ts`. Both switches must be on. Saving, sensitivity, the AI
+Analyst and Market Legends do not use it. The form of 13.2 differs in one point: "Fees include VAT" is
+a sentence telling sellers who are not VAT-registered what to type, not a setting.
+
 ### 15.2 Tests
 - `test_costmodel_examples.py`: the ten examples above.
   - Displayed values, line by line, are compared with exact `Decimal` equality.

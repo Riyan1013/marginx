@@ -16,8 +16,9 @@ from typing import Mapping
 from ..costlines.vocab import CATEGORY_OWNER, Owner, Payer
 
 # ------------------------------------------------------------ feature switch
-#: Stage 1 (dark): the evaluator exists but nothing serves it. A code
-#: constant, not an environment variable (decision in revision 2, section 15.1).
+#: While False, the Full costs route is not registered (finance/fullcosts). A
+#: code constant, not an environment variable (decision in revision 2, section
+#: 15.1). The frontend switch is in lib/costmodel/config.ts.
 COST_MODEL_ENABLED: bool = False
 
 # ------------------------------------------------------------------ versions

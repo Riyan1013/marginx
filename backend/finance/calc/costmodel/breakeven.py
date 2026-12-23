@@ -26,12 +26,21 @@ ZERO = Decimal(0)
 ONE = Decimal(1)
 CENT = Decimal("0.01")
 NOISE = Decimal("1e-30")
+#: Slopes this small, relative to the values they come from, are rounding at
+#: precision 60 and mean zero. Fees of exactly 100% give one: without this, the
+#: "root" is a price around 1e57 instead of "no price breaks even".
+SLOPE_NOISE = Decimal("1e-55")
+
+
+def _slope(at_low: Decimal, at_high: Decimal, width: Decimal) -> Decimal:
+    slope = (at_high - at_low) / width
+    return ZERO if abs(slope) <= SLOPE_NOISE * max(ONE, abs(at_low)) else slope
 
 
 def linear_root(value_at: Callable[[Decimal], Decimal]) -> Decimal | None:
     """The positive root of a linear function of price, if it has one."""
     at_zero = value_at(ZERO)
-    slope = value_at(ONE) - at_zero
+    slope = _slope(at_zero, value_at(ONE), ONE)
     if slope == 0:
         return None
     root = -at_zero / slope
@@ -54,7 +63,7 @@ def solve_price(
         last = index + 1 == len(points)
         high = low + ONE if last else points[index + 1]
         at_high = expected_at(high)
-        slope = (at_high - at_low) / (high - low)
+        slope = _slope(at_low, at_high, high - low)
         if at_low >= 0 and slope >= 0:
             return _price(low, expected_at)
         if at_low < 0 and slope > 0 and (last or at_high >= 0):

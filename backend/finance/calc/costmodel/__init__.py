@@ -1,8 +1,8 @@
-"""Cost model 2.0 evaluator, stage 1: hidden (docs/COST-MODEL.md).
+"""Cost model 2.0 evaluator (docs/COST-MODEL.md).
 
-Nothing outside the tests uses this package yet: there is no API route and
-no UI, and Studio, Legends and saved analyses are unchanged.
-``COST_MODEL_ENABLED`` is the code-constant feature switch and stays False.
+Served only by ``finance.fullcosts`` (the Full costs preview), and only while
+``COST_MODEL_ENABLED``, the code-constant feature switch, is True. It is False
+in the repository. Studio, Legends and saved analyses do not use it.
 
 Imports (E1 row ``costmodel``): ``money`` and ``costlines`` from the calc
 package, and the standard library. Never the legacy engine.
