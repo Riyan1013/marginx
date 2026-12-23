@@ -204,7 +204,8 @@ With no new costs, these steps give today's engine results (example 5).
 
 ### 6.2 Rate source and date
 Every result and every saved analysis carries:
-- `rateSource`: `typed` in 2.0;
+- `rateSource`: `typed` in 2.0 whenever a rate is used, and empty when the run uses no rate
+  (scope B with a GBP home currency);
 - `rateEnteredOn`: the date the user entered or confirmed the rate. The result labels it
   **"Rate entered on {date}"**, never as a market observation date;
 - `includes_provider_margin`.
@@ -212,6 +213,8 @@ Every result and every saved analysis carries:
 **Old typed rates.** If the run date is **more than 5 days** after `rateEnteredOn`, the result shows
 warning `RATE_ENTERED_OVER_5_DAYS_AGO`: "This rate was entered more than 5 days ago. Check it is still
 current." Five days is used so that a weekend does not trigger it.
+
+A rate cannot be entered after the run date; such a run is refused.
 
 This amends the pack's 48-hour freshness rule, which is for market observations, for typed rates
 (amendment CM-2).
@@ -365,6 +368,7 @@ All results are computed unrounded (CM-1). The display column shows how each is 
 | Break-even price, exact | `x*` | Kept in the result data, 10 decimals |
 | Break-even exchange rate | Section 10.2 | 4 decimals |
 | Lines | Each line in section 4 | Half-up to the minor unit |
+| Status | Profitable, break-even or loss, from the sign of the **unrounded** expected profit (CM-1). A profit of −0.004 is a loss, though it shows as 0.00 | — |
 | `roundedForDisplay` | True when the displayed lines do not add up exactly to the displayed profit | The result shows **"Figures rounded for display"** |
 | `calculationVersion`, `rateSource`, `rateEnteredOn`, `includes_provider_margin` | Sections 6.2 and 12 | As stored |
 
@@ -406,8 +410,12 @@ A = (1 − ρ)·a + ρ·aR          B = (1 − ρ)·F + ρ·CR          x* = B /
 The solver takes each linear piece in turn and keeps the solution that lies inside its piece.
 - **No break-even** exists when `A ≤ 0` in every piece: no price covers the costs, and the run says
   so, as today when fees are 100% or more.
-- If `B ≤ 0`, the costs are already covered at any positive price, and the break-even price is
-  `0.00`. This is the pack's rule for exactly zero fixed costs.
+- If expected profit is zero or more at price 0 and does not fall as the price rises, the break-even
+  price is `0.00` (no fixed costs, and fees leave a margin). If it is zero at price 0 but falls as
+  the price rises (no fixed costs, fees above 100%), no price breaks even, as today.
+- With no fixed costs and fees of **exactly** 100%, profit is zero at every price, so the break-even
+  price is `0.00`. Today's engine calls this case impossible. This is the one known difference at
+  the boundary, and the parity test allows it.
 - `x*` is the price the customer pays: with tax under scope B, without tax under scope A.
 
 **One break-even price is shown** (decision O-1): `x*` rounded **up** to the next cent, as
@@ -415,6 +423,12 @@ The solver takes each linear piece in turn and keeps the solution that lies insi
 
 Profit is computed unrounded (CM-1) and `A > 0`, so profit at the rounded-up price is never negative.
 The pack's verification loop (CA-3) is therefore not needed.
+
+At precision 60, a division can leave noise far below a cent, so an `x*` that is exactly a whole
+number of cents can come out a tiny amount above it. The evaluator drops anything below `1e-30`
+before rounding up, so such a price is not shown one cent too high. A guard then checks profit at the
+shown price and adds one cent if it is negative. With validated inputs the guard is not expected to
+act.
 
 ### 10.2 Break-even exchange rate
 Only costs in the other currency depend on the rate. Let:
@@ -454,7 +468,12 @@ lines, its margin rule O-5, and the verification loop of CA-3.**
   - break-even rate to 4 decimals.
 - If the displayed lines do not add up exactly to the displayed profit, the result sets
   `roundedForDisplay` and shows **"Figures rounded for display"**.
-- Exact break-even values are stored to 10 decimals in the result data.
+- Exact break-even values (price and exchange rate) are stored to 10 decimals in the result data.
+- Inputs follow the pack's decimal grammar limits (`backend/finance/calc/money`):
+  - amounts: at most 6 decimal places, and at most 10^12;
+  - rates and shares: at most 16 decimal places, and at most 10 (1,000%);
+  - exchange rates: at most 16 decimal places and 21 digits.
+  Anything outside them is refused as invalid input.
 - CA-2 parity becomes direct: the unrounded results are compared with the legacy engine at relative
   tolerance 1e-12 (section 15.2). There is no separate shadow aggregate.
 
@@ -502,6 +521,9 @@ lines, its margin rule O-5, and the verification loop of CA-3.**
 | + | Customs value and duty rate | DDP only (2 fields) | — |
 
 Scope A with DDP shows 12 fields. Scope B shows 9.
+
+Under scope B every cost is typed in GBP, also when the home currency is another currency. Only the
+payout is converted, so the break-even exchange rate does not apply (section 10.2).
 
 **When a return rate is entered**, the default return assumptions appear beside it: "Assumes a full
 refund, fees returned, no return shipping cost, and stock not resold. Change under More costs."
@@ -783,20 +805,29 @@ no API route, no UI, and no change to Studio, Legends or saved analyses.
   variable. Stage 1 has nothing that reads it except a test that it is off.
 
 ### 15.2 Tests
-- `test_costmodel_examples.py`: the ten examples above, compared with exact `Decimal` equality, both
-  unrounded and displayed values.
+- `test_costmodel_examples.py`: the ten examples above.
+  - Displayed values, line by line, are compared with exact `Decimal` equality.
+  - Unrounded values that terminate are compared exactly.
+  - Unrounded values that do not terminate are compared to 50 decimal places. At precision 60, the
+    last digits depend on the order of operations.
 - `test_costmodel_parity.py`: the CA-2 method under CM-1.
   - At least 1,000 generated inputs with no new costs.
   - Profit, total costs, margin and break-even price are compared with
     `finance.engine.calculate_unit_economics`, and the break-even rate with the Studio `_break_even_fx`.
-  - Relative tolerance 1e-12, with an absolute floor of 1e-12 × the selling price for values near
-    zero.
+  - Relative tolerance 1e-12, with an absolute floor of 1e-12 × the larger of the price and the
+    total costs, because a profit near zero is the difference of two much larger floats.
+  - The break-even rate tolerance grows by `(price + freight) / D`, because `r* = S/D` loses
+    precision in float64 as `D` shrinks.
+  - Where the two disagree on whether a break-even exists, the input must sit exactly on the
+    boundary (fees of exactly 100%, or `D` exactly zero).
   - "Possible" against "impossible" break-even is compared exactly.
   - This is the only module that imports the legacy engine (pack import-boundary rule).
 - `test_costmodel_breakeven.py`:
   - at least 1,000 generated inputs using the new costs, where the unrounded expected profit at the
     exact `x*` is zero;
   - the rounded-up price is never loss-making;
+  - the evaluator matches an independent closed form of section 10.1 (`A` and `B` for every FX-fee
+    piece), written in the test from the spec;
   - cases with no break-even;
   - zero costs.
 - `test_costmodel_inputs.py`:
@@ -847,7 +878,8 @@ no API route, no UI, and no change to Studio, Legends or saved analyses.
 | Revision 1 examples computed from the rules with `Decimal` | Author's script (scratch only) | As tabled in revision 1 |
 | Revision 1 independent recalculation from the written rules, plus example 5 against the real legacy engine | Read-only reviewer that did not write this document | All nine agreed; seven wording ambiguities fixed |
 | Revision 1 independent recalculation by the product owner | Product owner | All nine profits and exact break-evens matched |
-| Revision 2 examples (all ten) | The stage-1 evaluator's golden tests (`test_costmodel_examples.py`) | See that commit |
+| Revision 2 examples (all ten) | The stage-1 evaluator's golden tests (`test_costmodel_examples.py`) | All ten match |
+| Stage-1 evaluator against the spec | Read-only reviewer given only this document and the diff, with its own Decimal oracle | No calculation errors in sections 4, 5, 8 and 10; edge cases and test gaps fixed (input limits, status from unrounded profit, rate dates, scope B home-currency costs, a separate flat payment fee per order) |
 | Professional tax review | Not done | **Required** before any tax result is shown as correct |
 
 **Revision 2 changes:**
