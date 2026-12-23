@@ -36,7 +36,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          # Exactly the version the money tests were verified on
+          # (tests/calc/test_calc_money_versions.py). A newer 3.13 patch
+          # release changes decimal behaviour that those tests check.
+          python-version: "3.13.2"
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: python -m pip install -r requirements.txt pytest==9.1.1
