@@ -1,7 +1,8 @@
-import { formatMoney } from "@/lib/studio/format"
-import { Card, STATUS_TEXT, StatusPill, cx } from "@/components/studio/ui"
-import { sellingCurrency } from "@/lib/costmodel/form"
+import { useState } from "react"
+import { Card, Icon, STATUS_TEXT, StatusPill, cx } from "@/components/studio/ui"
+import { NOTICE, longDate, sellingCurrency } from "@/lib/costmodel/form"
 import type { FullCostsResponse, Step } from "@/lib/costmodel/types"
+import { formatMoney } from "@/lib/studio/format"
 
 const show = (value: string, currency: string) => formatMoney(Number(value), currency)
 
@@ -17,26 +18,60 @@ function Figure({ label, value, note, tone }: { label: string; value: string; no
   )
 }
 
-/** Profit, margin without tax, break-even price and home-currency profit, with the reasons under them. */
+/**
+ * The main figure with the "Estimate" notice beside it. It sticks to the top
+ * of the page, so the result stays in view while the long form is filled in.
+ * It takes its own space, and fields scroll clear of it when focused
+ * (scroll margins in full-costs.tsx), so it never hides the field in use.
+ */
+export function ResultBar({ data, message, stale }: { data: FullCostsResponse | null; message: string | null; stale: boolean }) {
+  return (
+    <section
+      aria-label="Main result"
+      data-result-bar
+      className="sticky top-0 z-20 border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur sm:px-6"
+    >
+      <div className="mx-auto flex w-full max-w-screen-2xl flex-wrap items-center gap-x-4 gap-y-1.5 sm:gap-x-6">
+        <div aria-live="polite" aria-atomic="true" className="flex min-w-0 max-w-full flex-col">
+          <span className="text-[12px] leading-[16px] text-ink-2">
+            Profit after full costs<span className="max-sm:sr-only">, per unit</span>
+          </span>
+          {data && (
+            <span className={cx("flex flex-wrap items-center gap-x-3 transition-opacity duration-200", stale && "opacity-60")}>
+              <span
+                data-main-profit
+                className={cx("break-all font-mono text-xl font-semibold leading-7 tabular-nums sm:text-2xl", STATUS_TEXT[data.result.status])}
+              >
+                {show(data.result.profit, data.sellingCurrency)}
+              </span>
+              <span className="max-sm:sr-only">
+                <StatusPill status={data.result.status} />
+              </span>
+            </span>
+          )}
+          {data?.result.statusNote && <span className="text-[12px] leading-[16px] text-ink-2">{data.result.statusNote}</span>}
+          {message && <span className={cx("text-[12px] leading-[16px]", data ? "text-warn" : "text-ink-3")}>{message}</span>}
+        </div>
+        <p className="flex min-w-[150px] flex-1 items-start gap-2 text-[12px] leading-[16px] text-ink sm:text-[13px] sm:leading-[18px]">
+          <Icon.Warning className="mt-px h-3.5 w-3.5 shrink-0 text-warn" />
+          {NOTICE}
+        </p>
+      </div>
+    </section>
+  )
+}
+
+/** Margin without tax, break-even price and home-currency profit, with the reasons under them. The profit itself is in the ResultBar. */
 export function Headline({ data }: { data: FullCostsResponse }) {
   const { result, sellingCurrency: selling, homeCurrency: home } = data
   const uk = sellingCurrency(data.sellingMethod) === "GBP"
   const breakEven = result.breakEvenPrice
   return (
     <Card aria-labelledby="full-results-heading" className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="full-results-heading" className="text-base font-semibold tracking-[-0.01em]">
-          Real profit per unit
-        </h2>
-        <StatusPill status={result.status} />
-      </header>
-      <dl className={cx("grid grid-cols-1 gap-5 min-[420px]:grid-cols-2", result.homeProfit !== null ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
-        <Figure
-          label="Profit"
-          value={show(result.profit, selling)}
-          tone={STATUS_TEXT[result.status]}
-          note={result.statusNote ?? "After expected returns"}
-        />
+      <h2 id="full-results-heading" className="text-base font-semibold tracking-[-0.01em]">
+        Your result, per unit
+      </h2>
+      <dl className={cx("grid grid-cols-1 gap-5 min-[420px]:grid-cols-2", result.homeProfit !== null && "lg:grid-cols-3")}>
         <Figure
           label={uk ? "Margin without VAT" : "Margin without tax"}
           value={`${result.marginPercent}%`}
@@ -72,7 +107,7 @@ function stepColour(step: Step, status: FullCostsResponse["result"]["status"]): 
 }
 
 /**
- * "Where your profit goes": from the quick estimate to the real profit, one
+ * "Where your profit goes": from the quick estimate to the profit after full costs, one
  * bar per missing cost. Every amount and running total comes from the backend;
  * the only arithmetic here places the bars.
  */
@@ -90,7 +125,7 @@ export function ProfitSteps({ data }: { data: FullCostsResponse }) {
           Where your profit goes
         </h2>
         <p className="text-[13px] text-ink-2">
-          From a quick estimate with these same figures to your real profit, per unit. Each step is something the quick estimate does not count.
+          From a quick estimate with these same figures to your profit after full costs, per unit. Each step is something the quick estimate does not count.
         </p>
       </header>
       <ol className="flex flex-col gap-4">
@@ -149,7 +184,7 @@ export function CostLines({ data }: { data: FullCostsResponse }) {
   return (
     <Card aria-labelledby="full-lines-heading" className="flex flex-col gap-4">
       <h2 id="full-lines-heading" className="text-base font-semibold tracking-[-0.01em]">
-        Every cost you pay
+        How it adds up
       </h2>
       <table className="w-full border-collapse text-left">
         <thead className="sr-only">
@@ -177,7 +212,7 @@ export function CostLines({ data }: { data: FullCostsResponse }) {
           ))}
           <tr>
             <th scope="row" className="py-2.5 pr-4 text-sm font-semibold text-ink">
-              Real profit
+              Profit after full costs
             </th>
             <td className={cx(total, "font-semibold", STATUS_TEXT[result.status])}>{show(result.profit, selling)}</td>
           </tr>
@@ -214,21 +249,41 @@ export function NotYourCost({ data }: { data: FullCostsResponse }) {
   )
 }
 
+/** The most important assumptions, with the rest, the rate date and the versions one click away. */
 export function Assumptions({ data }: { data: FullCostsResponse }) {
+  const [all, setAll] = useState(false)
+  const list = "flex list-disc flex-col gap-1.5 pl-5 text-[13px] leading-[19px] text-ink-2"
   return (
     <Card aria-labelledby="full-assumptions-heading" className="flex flex-col gap-3">
       <h2 id="full-assumptions-heading" className="text-base font-semibold tracking-[-0.01em]">
         What this estimate assumes
       </h2>
-      <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[13px] leading-[19px] text-ink-2">
-        {data.assumptions.map((text) => (
-          <li key={text}>{text}</li>
+      <ul className={list}>
+        {data.assumptions.filter((item) => item.important).map((item) => (
+          <li key={item.text}>{item.text}</li>
         ))}
-        {data.rateEnteredOn && <li>Exchange rate entered on {data.rateEnteredOn}.</li>}
       </ul>
-      <p className="font-mono text-[11px] text-ink-3">
-        Calculated with {data.calculationVersion}; quick estimate with {data.quickEstimate.calculationVersion}
-      </p>
+      <button
+        type="button"
+        aria-expanded={all}
+        aria-controls="full-all-assumptions"
+        onClick={() => setAll(!all)}
+        className="flex items-center gap-1.5 self-start rounded-[4px] text-[13px] font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        {all ? "Show fewer" : "See all assumptions"}
+        <Icon.Chevron className={cx("h-3.5 w-3.5 transition-transform duration-150", all && "rotate-180")} />
+      </button>
+      <div id="full-all-assumptions" hidden={!all}>
+        <ul className={list}>
+          {data.assumptions.filter((item) => !item.important).map((item) => (
+            <li key={item.text}>{item.text}</li>
+          ))}
+          {data.rateEnteredOn && <li>Exchange rate entered on {longDate(data.rateEnteredOn)}.</li>}
+        </ul>
+        <p className="mt-3 font-mono text-[11px] text-ink-3">
+          Calculated with {data.calculationVersion}; quick estimate with {data.quickEstimate.calculationVersion}
+        </p>
+      </div>
     </Card>
   )
 }

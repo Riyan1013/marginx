@@ -24,6 +24,7 @@ from ..calc.costmodel import (
 from ..calc.costmodel.vocab import LEGACY_CALCULATION_VERSION
 from ..calc.money import to_plain_string
 from .schemas import (
+    AssumptionOut,
     BreakEvenPriceOut,
     BreakEvenRateOut,
     BuyerCostOut,
@@ -62,7 +63,7 @@ LABELS = {
     "fee_base": "Fees charged without VAT",
     "rounding": "Rounding",
     "quick_estimate": "Quick estimate",
-    "real_profit": "Real profit",
+    "real_profit": "Profit after full costs",
 }
 
 
@@ -239,22 +240,30 @@ def _reasons(costs: FullCosts) -> list[MessageOut]:
     out: list[MessageOut] = []
 
     missing = [step for step in costs.steps if step.kind == "change" and step.key != "rounding"]
-    difference = costs.quick_profit - result.display.expected_profit
+    full_profit = result.display.expected_profit
+    difference = costs.quick_profit - full_profit
+    # "Higher" or "lower" would be unclear beside a loss.
+    down, up = ("worse", "better") if min(costs.quick_profit, full_profit) < 0 else ("less", "more")
+    compared = (
+        f"The quick estimate shows {_outcome(costs.quick_profit, selling)}. "
+        f"With full costs it is {_outcome(full_profit, selling)}, "
+        f"{money(abs(difference), selling)} {down if difference > 0 else up}."
+    )
     if not missing:
         out.append(MessageOut(code="NO_MISSING_COSTS", message=(
-            "The quick estimate already covers every cost you entered.")))
+            "The quick estimate already covers everything you pay here.")))
     elif all(step.amount == 0 for step in missing):
         out.append(MessageOut(code="NO_DIFFERENCE", message=(
             f"What the quick estimate leaves out comes to less than {money(Decimal('0.01'), selling)} here.")))
     elif difference > 0:
         largest = min(missing, key=lambda step: step.amount)
-        out.append(MessageOut(code="MISSING_COSTS", message=(
-            f"The quick estimate shows {money(difference, selling)} more per unit than your real profit. "
-            f"Biggest thing it leaves out: {_in_sentence(LABELS[largest.key])}, "
-            f"{money(-largest.amount, selling)}.")))
+        biggest = (
+            f" Biggest thing it leaves out: {_in_sentence(LABELS[largest.key])}, {money(-largest.amount, selling)}."
+            if largest.amount < 0 else ""
+        )
+        out.append(MessageOut(code="MISSING_COSTS", message=compared + biggest))
     elif difference < 0:
-        out.append(MessageOut(code="QUICK_ESTIMATE_TOO_LOW", message=(
-            f"The quick estimate shows {money(-difference, selling)} less per unit than your real profit.")))
+        out.append(MessageOut(code="QUICK_ESTIMATE_TOO_LOW", message=compared))
     else:
         out.append(MessageOut(code="NO_DIFFERENCE", message=(
             "What the quick estimate leaves out cancels out here.")))
@@ -270,37 +279,53 @@ def _reasons(costs: FullCosts) -> list[MessageOut]:
     return out
 
 
+def _outcome(value: Decimal, currency: str) -> str:
+    """"a profit of $60.00", "a loss of $1.60", "$0.00"."""
+    if value == 0:
+        return money(value, currency)
+    return f"a {'loss' if value < 0 else 'profit'} of {money(abs(value), currency)}"
+
+
 def _in_sentence(label: str) -> str:
     return label if label.startswith("VAT") else label[:1].lower() + label[1:]
 
 
-_INDIA_ASSUMPTIONS = (
-    "Your price is without US sales tax.",
-    "US processing and harbour fees are not included. Add any you pay under Other costs.",
-    "Indian GST refunds and export incentives you receive are not included.",
-    "One exchange rate is used for both your costs and your payout.",
+_NOT_INCLUDED_INDIA = (
+    "Not included: income tax, storage fees, chargebacks, US processing and harbour fees, Indian GST refunds "
+    "and export incentives. You can add storage, processing and harbour fees under Other costs."
 )
-_UK_ASSUMPTIONS = (
-    "Every cost is typed in GBP, without VAT you can claim back.",
-    "If you are not VAT-registered and charge no VAT, set the VAT rate to 0 and type fees and costs "
-    "including their VAT.",
-    "Your stock is already in the UK. Import costs you paid earlier belong in the product cost.",
+_NOT_INCLUDED_UK = (
+    "Not included: income tax, storage fees and chargebacks. You can add storage under Other costs."
 )
 
 
-def _assumptions(method: SellingMethod, inputs: CostModelInputs) -> list[str]:
-    out = list(_INDIA_ASSUMPTIONS if method.is_india else _UK_ASSUMPTIONS)
-    if not method.is_india:
-        out.insert(0, "Your price includes VAT." if inputs.price_tax_rate else "There is no VAT in your price.")
-    if method is SellingMethod.IN_US_DDP:
-        out.insert(1, "You pay duty from your own money, not from the payout. Duty is not refunded on returns.")
-        out.insert(2, "Duty uses the customs value you typed, even at another price. The break-even price does too.")
+def _assumptions(method: SellingMethod, inputs: CostModelInputs) -> list[AssumptionOut]:
+    """The few that matter most for this way of selling, then the rest. What is
+    not included, and how returns are treated, are always among the first."""
+    top: list[str] = []
+    rest: list[str] = []
+    if method.is_india:
+        top.append("Your price is without US sales tax.")
+        if method is SellingMethod.IN_US_DDP:
+            top.append("You pay duty from your own money, not from the payout. Duty is not refunded on returns.")
+            rest.append("Duty uses the customs value you typed, even at another price. The break-even price does too.")
+        rest.append("One exchange rate is used for both your costs and your payout.")
+    else:
+        top += [
+            "Your price includes VAT." if inputs.price_tax_rate else "There is no VAT in your price.",
+            "If you are not VAT-registered and charge no VAT, set the VAT rate to 0 and type fees and costs "
+            "including their VAT.",
+        ]
+        rest += [
+            "Every cost is typed in GBP, without VAT you can claim back.",
+            "Your stock is already in the UK. Import costs you paid earlier belong in the product cost.",
+        ]
     if inputs.fx is not None:
         if not method.is_india:
-            out.append("Your payout is converted at the exchange rate you typed.")
+            rest.append("Your payout is converted at the exchange rate you typed.")
         if inputs.fx.includes_provider_margin:
-            out.append("Your exchange rate already includes the provider's fee, so no separate conversion fee is counted.")
-    out.append("Income tax, storage fees and chargebacks are not included. You can add storage under Other costs.")
+            rest.append("Your exchange rate already includes the provider's fee, so no separate conversion fee is counted.")
+    top.append(_NOT_INCLUDED_INDIA if method.is_india else _NOT_INCLUDED_UK)
     r = inputs.returns
     if r.rate > 0:
         refund = "a full refund" if r.refund_share == 1 else f"{percent(r.refund_share)} of the price refunded"
@@ -317,8 +342,10 @@ def _assumptions(method: SellingMethod, inputs: CostModelInputs) -> list[str]:
             f"returned stock worth {money(r.recovered_value, selling)}" if r.recovered_value
             else "returned stock not resold"
         )
-        out.append(f"Each return: {refund}, {fees}, {shipping}, {stock}. Fees per order are not returned.")
-    return out
+        top.append(f"Each return: {refund}, {fees}, {shipping}, {stock}. Fees per order are not returned.")
+    return [AssumptionOut(text=text, important=True) for text in top] + [
+        AssumptionOut(text=text, important=False) for text in rest
+    ]
 
 
 # ------------------------------------------------------------ the response

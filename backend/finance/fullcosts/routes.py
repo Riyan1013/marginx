@@ -11,7 +11,7 @@ router = APIRouter(prefix="/api/v1/cost-model", tags=["cost-model"])
 
 @router.post("/evaluate", response_model=FullCostsResponse, response_model_by_alias=True)
 def evaluate_cost_model(request: FullCostsRequest) -> FullCostsResponse:
-    """The real profit of one unit after every cost, next to the quick estimate.
+    """The profit of one unit after full costs, next to the quick estimate.
 
     Inputs only: nothing is stored. Invalid input is a 422 in the same
     {"detail": [{type, loc, msg}]} shape as the Studio endpoints.

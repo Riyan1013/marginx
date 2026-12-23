@@ -68,7 +68,8 @@ export interface FullCostsResponse {
   difference: Decimal
   reasons: Message[]
   warnings: Message[]
-  assumptions: string[]
+  /** Important ones first; the rest sit behind "See all assumptions". */
+  assumptions: { text: string; important: boolean }[]
   notice: string
 }
 

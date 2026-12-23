@@ -1,6 +1,6 @@
 """Full costs: request -> cost model 2.0, next to today's engine.
 
-No cost rule is written here. The real profit and every cost line come from
+No cost rule is written here. The profit after full costs and every cost line come from
 the evaluator (``finance.calc.costmodel``); the quick estimate comes from the
 protected engine. This module chooses which inputs each one gets, and lists
 the differences as steps.
@@ -21,7 +21,7 @@ Everything else is a cost the quick estimate does not know, and becomes a step.
 
 THE STEPS
 ---------
-``quick estimate + every step = real profit`` holds on the unrounded values,
+``quick estimate + every step = profit after full costs`` holds on the unrounded values,
 and is checked on every run (``ReconciliationError``). Each displayed step is
 rounded to the cent; when the rounded steps do not add up to the rounded real
 profit, a "Rounding" step carries the missing cent, so what is shown always
@@ -74,7 +74,7 @@ class FullCostsInputError(ValueError):
 
 
 class ReconciliationError(RuntimeError):
-    """The steps do not lead from the quick estimate to the real profit. A bug:
+    """The steps do not lead from the quick estimate to the profit after full costs. A bug:
     the run fails instead of showing figures that do not add up."""
 
 
@@ -334,12 +334,12 @@ def build_steps(
         start = _decimal(quick.net_profit_per_unit)
         parts = changes(inputs, result)
 
-        # Unrounded: the steps must lead to the real profit. The engine uses
+        # Unrounded: the steps must lead to the profit after full costs. The engine uses
         # floats, so allow their noise, relative to the size of the figures.
         scale = max(Decimal(1), result.price, _decimal(quick.total_costs), abs(result.expected_profit))
         gap = result.expected_profit - start - sum((amount for _, amount in parts), ZERO)
         if abs(gap) > scale * Decimal("1e-9"):
-            raise ReconciliationError(f"steps miss the real profit by {gap}")
+            raise ReconciliationError(f"steps miss the profit after full costs by {gap}")
 
         # Displayed: rounded steps, with any missing cent shown as its own step.
         running = _shown(start)

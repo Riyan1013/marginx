@@ -183,7 +183,7 @@ class QuickEstimateOut(_Model):
 
 
 class StepOut(_Model):
-    """One step from the quick estimate to the real profit. The displayed
+    """One step from the quick estimate to the profit after full costs. The displayed
     amounts add up exactly: ``after`` is the running total."""
 
     key: str
@@ -197,6 +197,11 @@ class StepOut(_Model):
 class MessageOut(_Model):
     code: str
     message: str
+
+
+class AssumptionOut(_Model):
+    text: str
+    important: bool  # always shown; the rest sit behind "See all assumptions"
 
 
 class FullCostsResponse(_Model):
@@ -214,8 +219,8 @@ class FullCostsResponse(_Model):
     not_your_cost: list[BuyerCostOut]
     quick_estimate: QuickEstimateOut
     steps: list[StepOut]
-    difference: str  # quick estimate minus real profit, as displayed
+    difference: str  # quick estimate minus profit after full costs, as displayed
     reasons: list[MessageOut]
     warnings: list[MessageOut]
-    assumptions: list[str]
+    assumptions: list[AssumptionOut]  # important ones first
     notice: str

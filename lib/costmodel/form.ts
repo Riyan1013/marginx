@@ -98,6 +98,15 @@ export function localToday(now = new Date()): string {
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/** "2026-12-23" as "23 Dec 2026"; anything else unchanged. */
+export function longDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  const month = match && MONTHS[Number(match[2]) - 1]
+  return match && month ? `${Number(match[3])} ${month} ${match[1]}` : iso
+}
+
 /** Example figures (docs/COST-MODEL.md examples 1, 2, 3 and 9). */
 export function exampleForm(method: SellingMethod, today: string): FullForm {
   const form = blankForm(method, today)
@@ -280,10 +289,11 @@ const KEPT_BETWEEN_COUNTRIES: readonly NumericKey[] = ["marketplaceFeePercent", 
 /**
  * Picks another way of selling. Between India and the UK the currency changes,
  * so amounts lose their meaning: everything is cleared except the three main
- * percentages, and the user is told. Within a country every field stays on the
- * screen, and a change in who pays duty is said out loud.
+ * percentages, and the user is told, with the value of each rate that was kept
+ * (`shown` is their text in the chosen number format). Within a country every
+ * field stays on the screen, and a change in who pays duty is said out loud.
  */
-export function switchMethod(form: FullForm, typed: TypedFields, values: Record<NumericKey, string>, method: SellingMethod, today: string): FormChange {
+export function switchMethod(form: FullForm, typed: TypedFields, values: Record<NumericKey, string>, method: SellingMethod, today: string, shown = values): FormChange {
   if (form.method === method) return { form, typed, notice: null }
   if (!form.method) return { form: blankForm(method, today), typed: {}, notice: null }
 
@@ -299,13 +309,16 @@ export function switchMethod(form: FullForm, typed: TypedFields, values: Record<
       form.feeBase !== "price_with_tax" ||
       form.homeCurrency !== "GBP" ||
       visibleFields(form).some((key) => isNumericKey(key) && !KEPT_BETWEEN_COUNTRIES.includes(key) && values[key].trim() !== usual[key])
-    return {
-      form: next,
-      typed: nextTyped,
-      notice: cleared
-        ? `Prices and costs are now in ${sellingCurrency(method)}${isIndia(method) ? " and INR" : ""}, so your figures were cleared, including More costs. Only the marketplace fee, payment fee and return rate were kept.`
+    const kept = KEPT_BETWEEN_COUNTRIES.filter((key) => values[key].trim() !== "").map(
+      (key) => `${labelFor(key, next).toLowerCase()} ${shown[key].trim()}%`,
+    )
+    const parts = [
+      cleared
+        ? `Prices and costs are now in ${sellingCurrency(method)}${isIndia(method) ? " and INR" : ""}, so your figures were cleared, including More costs.`
         : null,
-    }
+      kept.length > 0 ? `Still in use from before: ${kept.join(", ")}. Check ${kept.length === 1 ? "that it still applies" : "that they still apply"}.` : null,
+    ].filter(Boolean)
+    return { form: next, typed: nextTyped, notice: parts.length > 0 ? parts.join(" ") : null }
   }
 
   const next = { ...form, method }

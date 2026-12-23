@@ -385,7 +385,7 @@ def test_fees_of_100_percent_leave_no_break_even_price(client):
 
 def test_reasons(client):
     assert ok(client, REQUESTS["4 UK 5% returns"])["reasons"][0]["message"] == (
-        "The quick estimate shows £23.80 more per unit than your real profit. "
+        "The quick estimate shows a profit of £60.00. With full costs it is a profit of £36.20, £23.80 less. "
         "Biggest thing it leaves out: VAT in the price, £20.00.")
     assert ok(client, REQUESTS["5 no new costs"])["reasons"][0]["code"] == "NO_MISSING_COSTS"
     assert ok(client, REQUESTS["6 loss"])["reasons"][-1]["message"] == (
@@ -393,9 +393,9 @@ def test_reasons(client):
 
 
 def test_return_assumptions_are_stated_with_the_values_used(client):
-    assert ok(client, REQUESTS["4 UK 5% returns"])["assumptions"][-1] == (
+    assert ok(client, REQUESTS["4 UK 5% returns"])["assumptions"][3] == {"important": True, "text": (
         "Each return: a full refund, percentage fees returned to you, £8.00 return shipping, "
-        "returned stock worth £20.00. Fees per order are not returned.")
+        "returned stock worth £20.00. Fees per order are not returned.")}
 
 
 # ------------------------------------------------------------ rate date and limits
@@ -443,12 +443,58 @@ def test_unknown_buyer_duty_is_not_shown_as_zero(client):
 
 def test_exclusions_and_an_all_in_rate_are_stated(client):
     for body in REQUESTS.values():
-        assert any(text.startswith("Income tax, storage fees and chargebacks") for text in ok(client, body)["assumptions"])
-    assert any("already includes the provider's fee" in text for text in ok(client, REQUESTS["8 all-in rate"])["assumptions"])
-    assert any("customs value you typed" in text for text in ok(client, DDP)["assumptions"])
-    assert any("converted at the exchange rate" in text for text in ok(client, REQUESTS["10 UK payout to INR"])["assumptions"])
+        assert any(a["important"] and a["text"].startswith("Not included: income tax, storage fees") for a in ok(client, body)["assumptions"])
+    assert any("already includes the provider's fee" in a["text"] for a in ok(client, REQUESTS["8 all-in rate"])["assumptions"])
+    assert any("customs value you typed" in a["text"] for a in ok(client, DDP)["assumptions"])
+    assert any("converted at the exchange rate" in a["text"] for a in ok(client, REQUESTS["10 UK payout to INR"])["assumptions"])
 
 
 def test_a_missing_cost_under_a_cent_is_not_called_cancelled_out(client):
     reason = ok(client, {**INDIA, "fxFeePercent": "0.001"})["reasons"][0]
     assert reason["message"] == "What the quick estimate leaves out comes to less than $0.01 here."
+
+
+# ------------------------------------------------------------ the comparison sentence
+def first_reason(client, body):
+    return ok(client, body)["reasons"][0]["message"]
+
+
+def test_the_sentence_for_a_loss(client):
+    assert first_reason(client, {**DDP, "price": "30.00"}) == (
+        "The quick estimate shows a loss of $1.60. With full costs it is a loss of $10.13, $8.53 worse. "
+        "Biggest thing it leaves out: import duty, $8.00.")
+    # From a profit to a loss.
+    assert first_reason(client, {**DDP, "price": "35.00"}).startswith(
+        "The quick estimate shows a profit of $2.80. With full costs it is a loss of $5.82, $8.62 worse. ")
+
+
+def test_the_sentence_when_every_order_comes_back(client):
+    # A kept order loses money here, so getting the stock back is the better result.
+    assert first_reason(client, {**UK, "vatRatePercent": "0", "returnRatePercent": "100", "recoveredValue": "40.00",
+                                 "marketplaceFeePercent": "90"}).endswith(" better.")
+
+
+def test_the_sentence_with_nothing_missing(client):
+    same = "The quick estimate already covers everything you pay here."
+    assert first_reason(client, {**INDIA, "fxFeePercent": "0"}) == same
+    assert first_reason(client, {**UK, "vatRatePercent": "0"}) == same
+    # Duty the buyer pays is not something the seller is missing.
+    assert first_reason(client, {**INDIA, "fxFeePercent": "0", "customsValue": "80", "dutyRatePercent": "10"}) == same
+
+
+def test_the_sentence_with_returns(client):
+    # Returns are the biggest missing cost.
+    assert first_reason(client, {**INDIA, "fxFeePercent": "0", "returnRatePercent": "5"}).endswith(
+        " Biggest thing it leaves out: expected returns, $4.40.")
+    # A sale that loses more when it is kept: returns make the result better, and nothing is called missing.
+    better = ok(client, {**INDIA, "price": "10.00", "fxFeePercent": "0", "marketplaceFeePercent": "0",
+                         "returnRatePercent": "50", "recoveredValue": "20.00"})
+    assert better["reasons"][0]["message"] == (
+        "The quick estimate shows a loss of $18.00. With full costs it is a loss of $13.00, $5.00 better.")
+
+
+def test_important_assumptions_come_first_and_stay_short(client):
+    for body in REQUESTS.values():
+        flags = [a["important"] for a in ok(client, body)["assumptions"]]
+        assert flags == sorted(flags, reverse=True)
+        assert 2 <= sum(flags) <= 4 and not all(flags)

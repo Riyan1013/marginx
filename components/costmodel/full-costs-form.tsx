@@ -17,6 +17,7 @@ import {
   labelFor,
   layoutFor,
   localToday,
+  longDate,
   moreInUse,
   returnAssumptions,
 } from "@/lib/costmodel/form"
@@ -158,7 +159,7 @@ export function FullCostsForm(props: FullCostsFormProps) {
         return rateField()
       case "rateEnteredOn":
         return (
-          <Labelled key={key} id="full-rateEnteredOn" label={labelFor(key, form)} error={errors.rateEnteredOn}>
+          <Labelled key={key} id="full-rateEnteredOn" label={labelFor(key, form)} hint={longDate(form.rateEnteredOn) || undefined} error={errors.rateEnteredOn}>
             <input
               id="full-rateEnteredOn"
               type="date"
@@ -166,7 +167,7 @@ export function FullCostsForm(props: FullCostsFormProps) {
               value={form.rateEnteredOn}
               onChange={(event) => props.onSet({ rateEnteredOn: event.target.value })}
               aria-invalid={errors.rateEnteredOn ? true : undefined}
-              aria-describedby={errors.rateEnteredOn ? "full-rateEnteredOn-message" : undefined}
+              aria-describedby={errors.rateEnteredOn || form.rateEnteredOn ? "full-rateEnteredOn-message" : undefined}
               className={cx(CONTROL, "w-full")}
             />
           </Labelled>
@@ -259,7 +260,7 @@ export function FullCostsForm(props: FullCostsFormProps) {
 
         <div className="flex flex-col items-center gap-2 border-t border-line pt-4">
           <Button type="submit" variant="primary" className="w-full py-3 text-sm" disabled={props.busy}>
-            {props.busy ? "Calculating…" : "Calculate real profit"}
+            {props.busy ? "Calculating…" : "Calculate full costs"}
           </Button>
           <span className="text-center text-[13px] text-ink-3">Results update automatically as you type</span>
         </div>

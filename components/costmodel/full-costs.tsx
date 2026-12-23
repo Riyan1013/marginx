@@ -12,7 +12,6 @@ import {
   type FullForm,
   type NumericKey,
   type TypedFields,
-  NOTICE,
   SELLING_METHODS,
   blankForm,
   buildFullRequest,
@@ -30,7 +29,7 @@ import type { NumberStyle } from "@/lib/studio/number-input"
 import { setNumberStyle, useNumberStyle } from "@/lib/studio/number-style"
 import { ChoiceCards } from "./choice-cards"
 import { FullCostsForm } from "./full-costs-form"
-import { Assumptions, CostLines, Headline, NotYourCost, ProfitSteps } from "./full-costs-results"
+import { Assumptions, CostLines, Headline, NotYourCost, ProfitSteps, ResultBar } from "./full-costs-results"
 
 type Phase = "empty" | "missing" | "loading" | "ready" | "invalid" | "limited" | "off" | "unreachable"
 
@@ -45,6 +44,16 @@ interface Status {
 
 const CALM: Status = { phase: "empty", errors: {}, messages: [], missing: [], retryAfterSeconds: 0 }
 const TYPING_DEBOUNCE_MS = 400
+
+/** What the result bar says besides the figure: why there is none, or why it is an older one. */
+function barMessage(chosen: boolean, status: Status, showResult: boolean): string | null {
+  if (!chosen) return "Choose how you sell"
+  if (status.phase === "unreachable" || status.phase === "off") return "Not available"
+  if (showResult) return ["invalid", "missing", "limited"].includes(status.phase) ? "Last valid result" : null
+  if (status.phase === "loading") return "Calculating…"
+  if (status.phase === "invalid") return "Check the marked fields"
+  return "Fill in your figures"
+}
 
 /** Scenario Studio, Full costs (Preview): one product, every cost, one result. */
 export function FullCosts() {
@@ -125,7 +134,7 @@ export function FullCosts() {
   }
 
   const chooseMethod = (method: SellingMethod) => {
-    const change = switchMethod(form, typed, resolved.values, method, localToday())
+    const change = switchMethod(form, typed, resolved.values, method, localToday(), resolved.shown)
     setNotice(change.notice)
     setAsked(false)
     setResult(null) // never show one way of selling's figures under another
@@ -168,7 +177,7 @@ export function FullCosts() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-20 flex min-h-16 w-full flex-wrap items-center justify-between gap-4 border-b border-line bg-surface/95 px-4 py-3 backdrop-blur sm:px-6">
+      <header className="flex min-h-16 w-full flex-wrap items-center justify-between gap-4 border-b border-line bg-surface px-4 py-3 sm:px-6">
         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[13px]">
           <Link href="/" className="text-ink-3 hover:text-ink-2">
             MarginX
@@ -189,13 +198,11 @@ export function FullCosts() {
         )}
       </header>
 
-      <main className="mx-auto flex w-full max-w-screen-2xl flex-1 flex-col gap-5 p-4 sm:p-6">
-        <ProgressLine active={pending && result !== null} />
-        <p className="flex items-start gap-3 rounded-card border border-warn/30 bg-warn-tint px-5 py-3 text-sm text-ink">
-          <Icon.Warning className="mt-0.5 h-4 w-4 text-warn" />
-          {NOTICE}
-        </p>
+      <ResultBar data={showResult ? result : null} message={barMessage(method !== null, status, showResult)} stale={stale} />
 
+      {/* Anything focused scrolls clear of the result bar, label included. */}
+      <main className="mx-auto flex w-full max-w-screen-2xl flex-1 flex-col gap-5 p-4 sm:p-6 [&_a]:scroll-mt-32 [&_button]:scroll-mt-32 [&_input]:scroll-mt-32 [&_select]:scroll-mt-32">
+        <ProgressLine active={pending && result !== null} />
         <Card>
           <ChoiceCards
             legend="How do you sell?"
@@ -270,7 +277,6 @@ export function FullCosts() {
 
               {showResult && result && (
                 <div
-                  aria-live="polite"
                   aria-busy={pending}
                   className={cx("flex flex-col gap-5 transition-opacity duration-200", stale && "opacity-60")}
                 >
