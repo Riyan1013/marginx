@@ -5,4 +5,4 @@
  * The backend has its own switch, COST_MODEL_ENABLED in
  * backend/finance/calc/costmodel/vocab.py. Turn on both.
  */
-export const COST_MODEL_ENABLED: boolean = false
+export const COST_MODEL_ENABLED: boolean = true
