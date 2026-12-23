@@ -1,7 +1,7 @@
 """Request and response models for POST /api/v1/cost-model/evaluate.
 
 The request carries inputs only. Numbers are decimal strings ("36.50"), read
-with the pack's grammar, so nothing passes through floating point. Percentages
+with the project's grammar, so nothing passes through floating point. Percentages
 are typed as percentages ("12" for 12%). Unknown fields are refused, and so is
 any field the chosen selling method does not use (see ``service``), so a
 value hidden on the screen can never slip into a result.

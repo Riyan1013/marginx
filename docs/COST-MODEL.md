@@ -1,30 +1,26 @@
 # MarginX — Cost Model Specification
 
-Status: **approved for stage 1 (hidden evaluator)**, with the corrections of revision 2.
+Status: **approved**, with the corrections of revision 2. The backend route is on; the screen is a preview with its
+own switch (section 15.1).
 Calculation version described here: **`cost-model-2.0`**.
 
 ---
 
 ## 0. Sources and authority
 
-**The Closure Pack is not in the repository.** The "MarginX — Phase 0 Closure and M1 Start Pack" was
-searched for in the tracked files and in the full git history of every branch, and it is in neither.
-The only reference is in `AGENT.md`, which says the pack's sections should be re-checked "when that
-package is created". A copy of the PDF exists only as a local, git-ignored upload
-(`.quorx/uploads/…Phase 0 Closure and M1 Start Pack.pdf`).
-
-**This document replaces the pack for the scope below.** It is the in-repository authority for the
-India → USA and UK → UK cost model. It keeps these pack decisions and names each one where it is used:
+**This document is the authority** for the India → USA and UK → UK cost model. It uses these project
+rules and names each one where it is used:
 
 - Decimal arithmetic with context precision 60 and `ROUND_HALF_UP` for display.
-- `dutyPayer` is `seller` or `buyer` (scenario request B3).
-- `conversion_cost` has a `rate` parameter and a `flow` of `sale_proceeds` or `supplier_payment`
-  (B4, O-13).
-- The parity method against the legacy engine (CA-2), simplified by amendment CM-1 below.
+- `dutyPayer` is `seller` or `buyer`.
+- `conversion_cost` has a `rate` parameter and a `flow` of `sale_proceeds` or `supplier_payment`.
+- **CA-2**, the parity method: results are compared with the legacy engine (section 15.2), simplified
+  by amendment CM-1 below.
 
-It **amends** the pack's rounding policy for this model, by amendment CM-1 in section 11.
+Two amendments change earlier project rules for this model: CM-1 on rounding (section 11) and CM-2 on
+the age of typed rates (section 6.2).
 
-Code that already implements part of the pack and is reused here:
+Existing code reused here:
 - `backend/finance/calc/costlines/` (Cost-Line Schema 1.0);
 - `backend/finance/calc/money/` (the Decimal context and rounding helpers).
 
@@ -83,7 +79,7 @@ Each of these is either not counted or must be entered as an "other" cost.
 | Profit if kept | Per-unit profit when the customer keeps the item |
 | Expected profit | Profit after expected returns; this is the headline profit |
 
-All rates in rules are fractions, as the pack requires: 12% is stored as `0.12`.
+All rates in rules are fractions: 12% is stored as `0.12`.
 
 ---
 
@@ -102,8 +98,7 @@ Every cost maps to Cost-Line Schema 1.0 (`backend/finance/calc/costlines/`):
   - `valuation_basis` for the customs value;
   - `composite_sequence` for the order of section 5.
 
-A cost whose payer is `buyer` is listed for transparency but never reduces seller profit. This matches
-pack golden G: "dutyPayer buyer → duty line with payer buyer".
+A cost whose payer is `buyer` is listed for transparency but never reduces seller profit.
 
 ### 3.2 Additions (approved as decision O-5, revision 2)
 
@@ -111,7 +106,7 @@ pack golden G: "dutyPayer buyer → duty line with payer buyer".
 |---|---|---|
 | A-1 | Category **`advertising`**: owner `scenario_inputs`, line type expense | Advertising per unit, or as a percentage of the price |
 | A-2 | Category **`returns`**: owner `scenario_inputs`, line type expense | The expected-returns line of section 8 |
-| A-3 | `priceTaxTreatment` value **`tax_inclusive`**, plus a request field **`priceTaxRate`** | The pack allows only `tax_exclusive`; UK prices include VAT |
+| A-3 | `priceTaxTreatment` value **`tax_inclusive`**, plus a request field **`priceTaxRate`** | The schema allows only `tax_exclusive`; UK prices include VAT |
 | A-4 | Request field **`taxAccountedBy`**: `seller` \| `marketplace` | Scope B variants |
 | A-5 | Fx field **`includes_provider_margin`** (boolean, default false) | Decides whether an FX fee line may exist (section 6.3) |
 | A-6 | `base_ref` values **`price_with_tax`**, **`price_without_tax`**, **`payout`**, **`customs_value`** | Names the calculation bases of section 4 |
@@ -216,8 +211,8 @@ current." Five days is used so that a weekend does not trigger it.
 
 A rate cannot be entered after the run date; such a run is refused.
 
-This amends the pack's 48-hour freshness rule, which is for market observations, for typed rates
-(amendment CM-2).
+The project's 48-hour freshness rule is for market observations. For typed rates, this rule replaces
+it (amendment CM-2).
 
 ### 6.3 FX fee, and no double counting
 - The FX fee exists only when the payout must be converted into a different home currency.
@@ -433,7 +428,7 @@ The solver takes each linear piece in turn and keeps the solution that lies insi
 `breakEvenPrice`. The exact `x*` is kept in the result data as `breakEvenPriceExact`.
 
 Profit is computed unrounded (CM-1) and `A > 0`, so profit at the rounded-up price is never negative.
-The pack's verification loop (CA-3) is therefore not needed.
+No loop that re-checks the rounded price is therefore needed.
 
 At precision 60, a division can leave noise far below a cent, so an `x*` that is exactly a whole
 number of cents can come out a tiny amount above it. The evaluator drops anything below `1e-30`
@@ -464,14 +459,14 @@ The FX fee is a share of the payout, not of the rate, so it stays inside `D`. Wi
 
 ---
 
-## 11. Precision and rounding (amendment CM-1 to the pack)
+## 11. Precision and rounding (amendment CM-1)
 
-**CM-1 replaces, for this model, the pack's rules that lines are rounded and totals come from rounded
-lines, its margin rule O-5, and the verification loop of CA-3.**
+**CM-1 replaces, for this model, the earlier project rules that lines are rounded, that totals and
+margin come from rounded lines, and that a break-even price is re-checked in a loop.**
 
 - All calculation uses unrounded `Decimal` values: lines, payout, FX fee, profit if kept, returned
   result, returns line, expected profit, margin, break-even price and break-even rate. The context is
-  the pack's: precision 60, traps on.
+  the project's: precision 60, traps on.
 - Rounding happens **only for display**:
   - money half-up to the currency's minor unit;
   - margins half-up to 2 decimals;
@@ -480,7 +475,7 @@ lines, its margin rule O-5, and the verification loop of CA-3.**
 - If the displayed lines do not add up exactly to the displayed profit, the result sets
   `roundedForDisplay` and shows **"Figures rounded for display"**.
 - Exact break-even values (price and exchange rate) are stored to 10 decimals in the result data.
-- Inputs follow the pack's decimal grammar limits (`backend/finance/calc/money`):
+- Inputs follow the project's decimal grammar limits (`backend/finance/calc/money`):
   - amounts: at most 6 decimal places, and at most 10^12;
   - rates and shares: at most 16 decimal places, and at most 10 (1,000%);
   - exchange rates: at most 16 decimal places and 21 digits.
@@ -800,7 +795,7 @@ Example 9, but the seller's home currency is INR. Under More costs: rate 110 INR
 ## 15. Evaluator plan
 
 ### 15.1 Files (stage 1: hidden)
-All new code goes in the pack's independent calculation package. No protected file changes. There is
+All new code goes in the independent calculation package. No protected file changes. There is
 no API route, no UI, and no change to Studio, Legends or saved analyses.
 
 - `backend/finance/calc/costmodel/`:
@@ -812,10 +807,10 @@ no API route, no UI, and no change to Studio, Legends or saved analyses.
   - `result.py`: section 9 and the version fields of section 12.
 - `backend/tests/calc/test_calc_layering.py`: one new row, `costmodel` → `money`, `errors`,
   `costlines`. It sits at the engines level and needs no reference data, because every rate is typed.
-- **The feature switch is a code constant, `COST_MODEL_ENABLED = False`**, not an environment
-  variable. Stage 1 has nothing that reads it except a test that it is off.
+- **The feature switch is a code constant, `COST_MODEL_ENABLED`**, not an environment variable. It was
+  `False` in stage 1 and is `True` since the route was released.
 
-**Preview (stage 3, built, switched off).** `backend/finance/fullcosts/` adds one route,
+**Preview (stage 3: route on, screen switched on separately).** `backend/finance/fullcosts/` adds one route,
 `POST /api/v1/cost-model/evaluate`, registered only while `COST_MODEL_ENABLED` is true. It takes inputs
 only, shares the Studio rate limit, and returns the result, cost lines, reasons, versions and today's
 quick estimate for the same basic inputs. The screen is `components/costmodel/` and `lib/costmodel/`,
@@ -840,7 +835,7 @@ a sentence telling sellers who are not VAT-registered what to type, not a settin
   - Where the two disagree on whether a break-even exists, the input must sit exactly on the
     boundary (fees of exactly 100%, or `D` exactly zero).
   - "Possible" against "impossible" break-even is compared exactly.
-  - This is the only module that imports the legacy engine (pack import-boundary rule).
+  - This is the only module that imports the legacy engine (import-boundary rule).
 - `test_costmodel_breakeven.py`:
   - at least 1,000 generated inputs using the new costs, where the unrounded expected profit at the
     exact `x*` is zero;
@@ -856,7 +851,7 @@ a sentence telling sellers who are not VAT-registered what to type, not a settin
   - VAT is removed exactly once under both `taxAccountedBy` values;
   - the 5-day rate warning;
   - `RETURNS_IMPROVE_PROFIT`;
-  - the feature switch is off.
+  - the feature switch is a code constant with the released value.
 - `backend/tools/check_m1_guards.py` must still print OK.
 
 ### 15.3 Switching Studio over safely (later stages)

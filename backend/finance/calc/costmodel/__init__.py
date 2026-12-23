@@ -1,8 +1,8 @@
 """Cost model 2.0 evaluator (docs/COST-MODEL.md).
 
 Served only by ``finance.fullcosts`` (the Full costs preview), and only while
-``COST_MODEL_ENABLED``, the code-constant feature switch, is True. It is False
-in the repository. Studio, Legends and saved analyses do not use it.
+``COST_MODEL_ENABLED``, the code-constant feature switch, is True. Studio,
+Legends and saved analyses do not use it.
 
 Imports (E1 row ``costmodel``): ``money`` and ``costlines`` from the calc
 package, and the standard library. Never the legacy engine.

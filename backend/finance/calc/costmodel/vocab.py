@@ -19,7 +19,7 @@ from ..costlines.vocab import CATEGORY_OWNER, Owner, Payer
 #: While False, the Full costs route is not registered (finance/fullcosts). A
 #: code constant, not an environment variable (decision in revision 2, section
 #: 15.1). The frontend switch is in lib/costmodel/config.ts.
-COST_MODEL_ENABLED: bool = False
+COST_MODEL_ENABLED: bool = True
 
 # ------------------------------------------------------------------ versions
 CALCULATION_VERSION = "cost-model-2.0"
@@ -131,7 +131,7 @@ class BreakEvenRateKind(StrEnum):
     UNREACHABLE = "unreachable"
 
 
-#: Payers a duty line may have (pack scenario request B3).
+#: Payers a duty line may have (docs/COST-MODEL.md section 4).
 DUTY_PAYERS = frozenset({Payer.SELLER, Payer.BUYER})
 
 ROUNDED_FOR_DISPLAY_NOTE = "Figures rounded for display"

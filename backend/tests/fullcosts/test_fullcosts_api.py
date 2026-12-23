@@ -1,7 +1,7 @@
 """POST /api/v1/cost-model/evaluate: the Full costs preview, through the API.
 
-The route is off in the repository, so these tests build their own app with
-the switch turned on for one test at a time.
+These tests build their own app and set the switch themselves, so they check
+the route whatever the released value is. One test checks the released app.
 """
 
 from __future__ import annotations
@@ -111,11 +111,18 @@ def check_steps(data):
 
 
 # ------------------------------------------------------------ the switch
-def test_the_route_does_not_exist_while_the_switch_is_off():
-    assert vocab.COST_MODEL_ENABLED is False
-    assert TestClient(real_app).post(URL, json=INDIA).status_code == 404
-    assert include_full_costs(FastAPI()) is False
-    assert not any("cost-model" in path for path in real_app.openapi()["paths"])
+def test_the_released_app_serves_the_route():
+    assert vocab.COST_MODEL_ENABLED is True
+    assert ok(TestClient(real_app), INDIA)["result"]["profit"] == "58.24"
+    assert URL in real_app.openapi()["paths"]
+
+
+def test_the_route_does_not_exist_while_the_switch_is_off(monkeypatch):
+    monkeypatch.setattr(vocab, "COST_MODEL_ENABLED", False)
+    app = FastAPI()
+    assert include_full_costs(app) is False
+    assert TestClient(app).post(URL, json=INDIA).status_code == 404
+    assert not any("cost-model" in path for path in app.openapi()["paths"])
 
 
 # ------------------------------------------------------------ the ten examples

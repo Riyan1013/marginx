@@ -3,7 +3,7 @@
 Independent of the legacy engine: it never imports it. Parity with the legacy
 engine is checked in tests only (section 15.2).
 
-Everything is calculated on unrounded ``Decimal`` values in the pack's
+Everything is calculated on unrounded ``Decimal`` values in the project's
 calculation context (precision 60, traps on). Rounding happens only when the
 display values are built (amendment CM-1).
 """

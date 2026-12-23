@@ -233,8 +233,8 @@ def test_results_carry_the_calculation_version():
     assert evaluate(EX1).calculation_version == "cost-model-2.0"
 
 
-def test_feature_switch_is_a_code_constant_and_off():
-    assert COST_MODEL_ENABLED is False
+def test_feature_switch_is_a_code_constant_and_on():
+    assert COST_MODEL_ENABLED is True
 
 
 def _importers(package: str) -> set[str]:

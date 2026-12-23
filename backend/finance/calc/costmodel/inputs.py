@@ -97,7 +97,7 @@ class CostModelInputs:
     brokerage: Amount = NONE
     customs_value: Decimal | None = None  # typed, selling currency (T-A4)
     duty_rate: Decimal = ZERO
-    duty_payer: Payer = Payer.SELLER  # pack default; DAP is Payer.BUYER
+    duty_payer: Payer = Payer.SELLER  # default; DAP is Payer.BUYER
     advertising: Amount = NONE  # per unit
     advertising_rate: Decimal = ZERO  # of the price without tax
     fx: ExchangeRate | None = None
