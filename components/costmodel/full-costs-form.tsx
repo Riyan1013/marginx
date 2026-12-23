@@ -1,0 +1,270 @@
+import { type ReactNode, useState } from "react"
+import { FieldNoteText, NumberStyleControl } from "@/components/studio/number-style"
+import { Button, Card, Icon, SectionLabel, TextInput, cx } from "@/components/studio/ui"
+import {
+  type FeeBase,
+  type FieldKey,
+  type FullErrors,
+  type FullForm,
+  type HomeCurrency,
+  type NumericKey,
+  type ResolvedFull,
+  currencyKeyOf,
+  hintFor,
+  isIndia,
+  isPercent,
+  isUnits,
+  labelFor,
+  layoutFor,
+  localToday,
+  longDate,
+  moreInUse,
+  returnAssumptions,
+} from "@/lib/costmodel/form"
+import type { NumberStyle } from "@/lib/studio/number-input"
+import { currencySymbol } from "@/lib/studio/format"
+
+interface FullCostsFormProps {
+  form: FullForm
+  resolved: ResolvedFull
+  errors: FullErrors
+  numberStyle: NumberStyle
+  busy: boolean
+  onNumberStyle: (style: NumberStyle, keep?: NumericKey) => void
+  onNumber: (key: NumericKey, text: string) => void
+  onBlur: (key: NumericKey) => void
+  onSet: (change: Partial<FullForm>) => void
+  onHomeCurrency: (currency: HomeCurrency) => void
+  onIncludesMargin: (on: boolean) => void
+  onCalculate: () => void
+}
+
+const CONTROL =
+  "rounded-input border border-line bg-raised px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent"
+
+function Labelled({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: ReactNode }) {
+  const message = error ?? hint
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-[13px] font-medium leading-[18px] text-ink-2">
+        {label}
+      </label>
+      {children}
+      {message && (
+        <span id={`${id}-message`} className={cx("text-[13px] leading-[18px]", error ? "text-loss" : "text-ink-3")}>
+          {message}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Everything the chosen way of selling needs: a short main form, and the rest under "More costs". */
+export function FullCostsForm(props: FullCostsFormProps) {
+  const { form, resolved, errors, numberStyle } = props
+  const [moreOpen, setMoreOpen] = useState(false)
+  const layout = layoutFor(form)
+  const moreKeys = layout.more.flatMap((group) => group.fields)
+  // A problem inside "More costs" opens it, so an error is never hidden.
+  const moreHasError = moreKeys.some((key) => errors[key])
+  const showMore = moreOpen || moreHasError
+  const inUse = moreInUse(form, resolved.values)
+  if (!form.method) return null
+  const india = isIndia(form.method)
+  const selling = india ? "USD" : "GBP"
+  const home = india ? "INR" : form.homeCurrency
+
+  const numberField = (key: NumericKey) => {
+    const currencyKey = india ? currencyKeyOf(key) : undefined
+    const currency = currencyKey ? form[currencyKey] : key === "productCost" && india ? "INR" : selling
+    const note = resolved.notes[key]
+    const input = (
+      <TextInput
+        key={key}
+        id={`full-${key}`}
+        numeric
+        label={labelFor(key, form)}
+        value={resolved.shown[key]}
+        onChange={(text) => props.onNumber(key, text)}
+        onBlur={() => props.onBlur(key)}
+        error={errors[key]}
+        note={note ? <FieldNoteText note={note} onStyle={(style) => props.onNumberStyle(style, key)} /> : undefined}
+        helper={hintFor(key, form)}
+        prefix={isPercent(key) || isUnits(key) || key === "exchangeRate" ? undefined : currencySymbol(currency)}
+        suffix={isPercent(key) ? "%" : isUnits(key) ? "units" : currencyKey ? undefined : currency}
+        className="min-w-0 flex-1"
+      />
+    )
+    if (!currencyKey) return input
+    return (
+      <div key={key} className="flex items-start gap-2">
+        {input}
+        <select
+          aria-label={labelFor(currencyKey, form)}
+          value={form[currencyKey]}
+          onChange={(event) => props.onSet({ [currencyKey]: event.target.value as "INR" | "USD" })}
+          className={cx(CONTROL, "mt-[22px] w-24 shrink-0")}
+        >
+          <option value="INR">INR</option>
+          <option value="USD">USD</option>
+        </select>
+      </div>
+    )
+  }
+
+  const rateField = () => (
+    <div key="exchangeRate" className="flex flex-col gap-1">
+      <label htmlFor="full-exchangeRate" className="text-[13px] font-medium leading-[18px] text-ink-2">
+        Exchange rate
+      </label>
+      <div className="flex items-start gap-2">
+        <span className="whitespace-nowrap pt-2 font-mono text-sm text-ink-2">1 {selling} =</span>
+        <TextInput
+          id="full-exchangeRate"
+          ariaLabel={`Exchange rate: ${home} per 1 ${selling}`}
+          numeric
+          className="flex-1"
+          value={resolved.shown.exchangeRate}
+          onChange={(text) => props.onNumber("exchangeRate", text)}
+          onBlur={() => props.onBlur("exchangeRate")}
+          error={errors.exchangeRate}
+          note={
+            resolved.notes.exchangeRate && (
+              <FieldNoteText note={resolved.notes.exchangeRate} onStyle={(style) => props.onNumberStyle(style, "exchangeRate")} />
+            )
+          }
+          suffix={home}
+          helper="Typed by you; not a live rate."
+        />
+      </div>
+      <label className="flex items-start gap-2 text-[13px] leading-[18px] text-ink-2">
+        <input
+          type="checkbox"
+          checked={form.rateIncludesMargin}
+          onChange={(event) => props.onIncludesMargin(event.target.checked)}
+          className="mt-px h-4 w-4 shrink-0 accent-accent"
+        />
+        This rate already includes the provider&apos;s fee, so there is no separate conversion fee.
+      </label>
+    </div>
+  )
+
+  const field = (key: FieldKey): ReactNode => {
+    switch (key) {
+      case "freightCurrency":
+      case "otherCostsCurrency":
+      case "packagingCurrency":
+        return null // drawn beside its amount
+      case "exchangeRate":
+        return rateField()
+      case "rateEnteredOn":
+        return (
+          <Labelled key={key} id="full-rateEnteredOn" label={labelFor(key, form)} hint={longDate(form.rateEnteredOn) || undefined} error={errors.rateEnteredOn}>
+            <input
+              id="full-rateEnteredOn"
+              type="date"
+              max={localToday()}
+              value={form.rateEnteredOn}
+              onChange={(event) => props.onSet({ rateEnteredOn: event.target.value })}
+              aria-invalid={errors.rateEnteredOn ? true : undefined}
+              aria-describedby={errors.rateEnteredOn || form.rateEnteredOn ? "full-rateEnteredOn-message" : undefined}
+              className={cx(CONTROL, "w-full")}
+            />
+          </Labelled>
+        )
+      case "feeBase":
+        return (
+          <Labelled key={key} id="full-feeBase" label={labelFor(key, form)}>
+            <select
+              id="full-feeBase"
+              value={form.feeBase}
+              onChange={(event) => props.onSet({ feeBase: event.target.value as FeeBase })}
+              className={cx(CONTROL, "w-full")}
+            >
+              <option value="price_with_tax">The price with VAT (usual)</option>
+              <option value="price_without_tax">The price without VAT</option>
+            </select>
+          </Labelled>
+        )
+      case "homeCurrency":
+        return (
+          <Labelled key={key} id="full-homeCurrency" label={labelFor(key, form)} hint={hintFor(key, form)}>
+            <select
+              id="full-homeCurrency"
+              value={form.homeCurrency}
+              onChange={(event) => props.onHomeCurrency(event.target.value as HomeCurrency)}
+              aria-describedby="full-homeCurrency-message"
+              className={cx(CONTROL, "w-full")}
+            >
+              <option value="GBP">GBP, no conversion</option>
+              <option value="INR">INR</option>
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+            </select>
+          </Labelled>
+        )
+      case "returnRatePercent":
+        return (
+          <div key={key} className="flex flex-col gap-1">
+            {numberField(key)}
+            <p className="text-[13px] leading-[18px] text-ink-2">{returnAssumptions(form, resolved)}</p>
+          </div>
+        )
+      default:
+        return numberField(key)
+    }
+  }
+
+  return (
+    <Card aria-labelledby="full-setup-heading" className="flex flex-col gap-5">
+      <h2 id="full-setup-heading" className="border-b border-line pb-3 text-xl font-semibold tracking-[-0.015em]">
+        Your figures, per unit
+      </h2>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault()
+          props.onCalculate()
+        }}
+      >
+        <NumberStyleControl style={numberStyle} onChange={(style) => props.onNumberStyle(style)} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-1">{layout.main.map(field)}</div>
+
+        <div className="border-t border-line pt-4">
+          <button
+            type="button"
+            aria-expanded={showMore}
+            aria-controls="full-more"
+            onClick={() => setMoreOpen(!showMore)}
+            className="flex w-full items-center gap-3 rounded-input border border-line bg-raised px-4 py-3 text-left hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-sm font-semibold">More costs</span>
+              <span className={cx("text-[12px] leading-[18px]", inUse.length > 0 ? "text-ink" : "text-ink-3")}>
+                {inUse.length > 0 ? `In use: ${inUse.join(", ")}.` : "None added."} A cost left blank counts as 0.
+              </span>
+            </span>
+            <Icon.Chevron className={cx("transition-transform duration-150", showMore && "rotate-180")} />
+          </button>
+          <div id="full-more" hidden={!showMore}>
+            <div className="flex flex-col gap-5 pt-5">
+              {layout.more.map((group) => (
+                <div key={group.title} className="flex flex-col gap-3">
+                  <SectionLabel>{group.title}</SectionLabel>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-1">{group.fields.map(field)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col items-center gap-2 border-t border-line pt-4">
+          <Button type="submit" variant="primary" className="w-full py-3 text-sm" disabled={props.busy}>
+            {props.busy ? "Calculating…" : "Calculate full costs"}
+          </Button>
+          <span className="text-center text-[13px] text-ink-3">Results update automatically as you type</span>
+        </div>
+      </form>
+    </Card>
+  )
+}

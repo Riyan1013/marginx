@@ -2,7 +2,7 @@
 
 Chosen limits (per caller key; see ``clientip`` for the three modes):
 
-Studio (analysis, sensitivity, currencies). These are cheap engine calls,
+Studio (analysis, sensitivity, currencies, and the cost model preview). These are cheap engine calls,
 and Studio recalculates automatically 400 ms after typing stops, with a
 sensitivity request after each analysis. Even nonstop typing stays below
 about 300 requests a minute, so:
@@ -124,6 +124,7 @@ GROUPS: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/studio/analysis"): "studio",
     ("POST", "/api/v1/studio/sensitivity"): "studio",
     ("GET", "/api/v1/studio/currencies"): "studio",
+    ("POST", "/api/v1/cost-model/evaluate"): "studio",
     ("GET", "/api/v1/safety/check"): "studio",
     ("POST", "/api/v1/analyst/explain"): "ai",
     ("POST", "/api/v1/legends/artwork"): "artwork",

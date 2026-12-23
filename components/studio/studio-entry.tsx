@@ -9,7 +9,9 @@
  */
 
 import { useSearchParams } from "next/navigation"
+import { StudioModes } from "@/components/costmodel/studio-modes"
 import { useHydrated, useSavedAnalyses } from "@/lib/analyses/store"
+import { COST_MODEL_ENABLED } from "@/lib/costmodel/config"
 import { emptyForm } from "@/lib/studio/form"
 import { ResultsSkeleton } from "./states"
 import StudioDashboard from "./studio-dashboard"
@@ -26,6 +28,18 @@ export function StudioLoading() {
 }
 
 export default function StudioEntry() {
+  const params = useSearchParams()
+  if (!COST_MODEL_ENABLED) return <QuickEstimate />
+  // The Full costs preview: a choice above the unchanged Studio.
+  return (
+    <StudioModes analysisKey={params.toString()}>
+      <QuickEstimate />
+    </StudioModes>
+  )
+}
+
+/** Today's Scenario Studio. */
+function QuickEstimate() {
   const params = useSearchParams()
   const hydrated = useHydrated()
   const analyses = useSavedAnalyses()

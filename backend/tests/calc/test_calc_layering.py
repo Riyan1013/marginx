@@ -49,6 +49,9 @@ DEPENDS: dict[str, frozenset[str]] = {
     "refdata": frozenset({"money", "errors"}),
     "rules": frozenset({"money", "costlines", "refdata"}),  # refdata: interface only
     "engines": frozenset({"rules", "refdata", "corridor", "costlines"}),  # refdata: interface
+    # cost model 2.0 (docs/COST-MODEL.md section 15.1): engines level, no reference
+    # data because every rate is typed.
+    "costmodel": frozenset({"money", "errors", "costlines"}),
     "pipeline": frozenset(
         {"money", "errors", "costlines", "corridor", "refdata", "rules", "engines"}
     ),  # "all of the above"
