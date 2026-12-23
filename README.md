@@ -154,7 +154,7 @@ To tell visitors apart behind Vercel, `proxy.ts` forwards the visitor IP with a 
 | Styling             | Tailwind CSS                                               |
 | Package Manager     | pnpm                                                       |
 | Backend             | Python + FastAPI                                           |
-| Backend Language    | Python 3.13                                                |
+| Backend Language    | Python 3.14.10                                             |
 | Financial Engine    | Python Decimal-based calculation core                      |
 | Frontend Calculator | TypeScript indicative preview                              |
 | Data Validation     | Pydantic                                                   |
@@ -250,7 +250,7 @@ The TypeScript calculator is retained for frontend preview purposes. Authoritati
 
 - Node.js
 - pnpm
-- Python 3.13
+- Python 3.14.10, the one version used locally, in CI and on Render (`.python-version`). The money tests check it exactly.
 - Git
 
 ### Installation
@@ -337,10 +337,11 @@ Backend (AI Analyst only):
 | `MARGINX_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model. Flash-Lite answers in seconds; `gemini-3.8-flash` took about two minutes in a live test, past the 60-second timeout. |
 | `MARGINX_GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model. It must support strict structured outputs (`openai/gpt-oss-120b` or `openai/gpt-oss-20b`). |
 
-Rate limits (optional, both sides):
+Deployment and rate limits:
 
 | Variable | Where | Purpose |
 |---|---|---|
+| `PYTHON_VERSION` | Render | `3.14.10`. The same version as `.python-version` (local and CI). Render needs the full version here. |
 | `MARGINX_PROXY_SECRET` | Vercel (Production) and Render | The same long random value on both. Lets the backend trust the visitor IP forwarded by `proxy.ts`. When it is unset on the backend, the shared limits apply. On Render it may hold two comma-separated values while rotating. Set it on Vercel first and redeploy, then on Render. Preview deployments without it reach the backend as direct callers and share one strict allowance. |
 
 The Scenario Studio itself needs no secrets. `MARGINX_API_URL` (optional, default `http://127.0.0.1:8000`) tells Next.js where to proxy `/api/v1/*` requests.

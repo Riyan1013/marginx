@@ -5,7 +5,7 @@ only (E1, enforced by test_calc_layering.py).
 
 Two kinds of test, kept apart:
 
-1. VERSION TRIPWIRES: Python must be exactly 3.13.2 and Pydantic exactly
+1. VERSION TRIPWIRES: Python must be exactly 3.14.10 and Pydantic exactly
    2.14.1. A failure here means "re-verify I-5", not "there is a bug".
 2. BEHAVIOUR CHARACTERIZATION: records what the installed versions actually
    do. The results were observed first (probe run on 3.13.2 / 2.14.1) and are
@@ -55,7 +55,18 @@ from finance.calc.money.grammar import DecimalKind, parse_decimal, to_plain_stri
 # 1. Version tripwires
 # ---------------------------------------------------------------------------
 
-EXPECTED_PYTHON = (3, 13, 2)
+# Re-verified on 3.14.10 (2026-12-23), moved from 3.13.2. On 3.14.10 with the
+# same pinned packages (Pydantic 2.14.1, pydantic-core 2.50.1, FastAPI 0.143.3):
+# every characterization test in this file passed unchanged, the whole backend
+# suite passed (and the feat/cost-model suite in a separate checkout), the
+# guard passed, and 2,800 generated requests to the protected engine
+# (/api/v1/unit-economics plus direct calls), Studio analysis and sensitivity
+# gave byte-identical responses, errors included, to 3.13.2. The one change
+# found: a traps view of a freed decimal Context now raises ValueError
+# (gh-146011, also in 3.13.18); the money code never does that, and
+# test_calc_money_context.py now keeps the context alive. Local, CI
+# (.python-version) and Render (PYTHON_VERSION) all use 3.14.10.
+EXPECTED_PYTHON = (3, 14, 10)
 EXPECTED_PYDANTIC = "2.14.1"
 
 
