@@ -139,7 +139,7 @@ Clicking **Explain this analysis** sends the analysis (prices, costs, fees, exch
 
 ### Rate limits
 
-`backend/finance/safety/` limits Studio and the AI Analyst. Studio allows 600 requests a minute per visitor, well above nonstop typing (about 300 a minute). The AI Analyst allows 5 explanations per 10 minutes and 30 a day per visitor, and 40 an hour and 200 a day for everyone together. A limit answers HTTP 429 with a friendly message. Studio keeps its last results and recalculates by itself when the wait is over. Counters are kept in memory, so a restart resets them. The limits and the reasons for them are in `backend/finance/safety/limits.py`.
+`backend/finance/safety/` limits Studio, the AI Analyst and Legends artwork. Studio allows 600 requests a minute per visitor, well above nonstop typing (about 300 a minute). The AI Analyst allows 5 explanations per 10 minutes and 30 a day per visitor (an IPv6 /64), 20 per 10 minutes and 80 a day per IPv6 /48, and 40 an hour and 200 a day for everyone together. Legends artwork allows 4 pictures a minute and 10 a day per visitor, on top of the artwork service's own limits (4 a minute and 40 a day for everyone). A limit answers HTTP 429 with a friendly message. Studio keeps its last results and recalculates by itself when the wait is over. A card keeps its picture or emblem. Counters are kept in memory, so a restart resets them. The limits and the reasons for them are in `backend/finance/safety/limits.py`.
 
 To tell visitors apart behind Vercel, `proxy.ts` forwards the visitor IP with a shared secret, `MARGINX_PROXY_SECRET`. Until the secret is set on both sides, the backend falls back to generous shared limits keyed on the connecting address, so nothing breaks. Without the secret it cannot tell visitors apart. `GET /api/v1/safety/check` reports the mode (`shared`, `visitor` or `direct`) and whether the headers arrived. It never reports an IP address or the secret.
 
@@ -341,7 +341,7 @@ Rate limits (optional, both sides):
 
 | Variable | Where | Purpose |
 |---|---|---|
-| `MARGINX_PROXY_SECRET` | Vercel (Production) and Render | The same long random value on both. Lets the backend trust the visitor IP forwarded by `proxy.ts`. When it is unset on the backend, the shared limits apply. On Render it may hold two comma-separated values while rotating. Set it on Vercel first and redeploy, then on Render. |
+| `MARGINX_PROXY_SECRET` | Vercel (Production) and Render | The same long random value on both. Lets the backend trust the visitor IP forwarded by `proxy.ts`. When it is unset on the backend, the shared limits apply. On Render it may hold two comma-separated values while rotating. Set it on Vercel first and redeploy, then on Render. Preview deployments without it reach the backend as direct callers and share one strict allowance. |
 
 The Scenario Studio itself needs no secrets. `MARGINX_API_URL` (optional, default `http://127.0.0.1:8000`) tells Next.js where to proxy `/api/v1/*` requests.
 

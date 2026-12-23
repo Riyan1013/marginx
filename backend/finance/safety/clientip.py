@@ -17,8 +17,10 @@ Path of a request: browser -> Vercel (Next.js) -> Render (FastAPI).
 Three modes:
 
 ``visitor``  The secret is configured and matches: the key is the visitor IP.
-             IPv6 is grouped by /64 for Studio and by /48 for the AI Analyst,
-             because one person can easily hold a whole /56 or /48.
+             IPv6 is grouped by /64 (one household or customer). The AI
+             Analyst also has a looser limit per /48, because one person can
+             easily hold a whole /56 or /48 and rotate through its /64s.
+             IPv4-mapped IPv6 (::ffff:a.b.c.d) counts as the IPv4 address.
 ``direct``   The secret is configured but missing or wrong: a direct caller,
              since real visitors always arrive with the secret. All direct
              callers share one key, so rotating any header cannot escape the
@@ -50,11 +52,11 @@ Mode = Literal["visitor", "direct", "shared"]
 @dataclass(frozen=True)
 class Caller:
     mode: Mode
-    key: str  # what Studio limits count against; never the raw secret
-    ai_key: str = ""  # what AI limits count against (wider IPv6 group)
+    key: str  # per-visitor limits count against this (IPv6: the /64)
+    wide_key: str = ""  # the looser per-network limits (IPv6: the /48)
 
-    def key_for(self, group: str) -> str:
-        return (self.ai_key or self.key) if group == "ai" else self.key
+    def key_for(self, scope: str) -> str:
+        return (self.wide_key or self.key) if scope == "network" else self.key
 
 
 def normalise_ip(value: str | None, ipv6_prefix: int = 64) -> str | None:
@@ -113,5 +115,5 @@ def identify(
         raw = headers.get(CLIENT_IP_HEADER)
         visitor = normalise_ip(raw)
         if visitor:
-            return Caller("visitor", f"ip:{visitor}", f"ip:{normalise_ip(raw, 48)}")
+            return Caller("visitor", f"ip:{visitor}", f"net:{normalise_ip(raw, 48)}")
     return Caller("direct", "direct:all")

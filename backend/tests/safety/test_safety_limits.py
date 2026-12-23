@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from finance.safety.clientip import Caller
-from finance.safety.limits import AI_GLOBAL, AI_GLOBAL_HOUR, AI_RULES, DAY, HOUR, Limiter, install_safety
+from finance.safety.limits import AI_GLOBAL, AI_GLOBAL_HOUR, AI_RULES, DAY, HOUR, MINUTE, Limiter, install_safety
 
 
 class Clock:
@@ -168,23 +168,103 @@ def test_shared_mode_ai_limit_is_30_an_hour_and_100_a_day():
     assert refusal is not None and refusal.rule.limit == 100
 
 
-def test_ipv6_visitors_share_ai_limits_across_their_48():
+def proxied(ip: str) -> Caller:
+    from finance.safety.clientip import identify
+
+    headers = {"x-marginx-proxy-secret": "test-secret-not-real", "x-marginx-client-ip": ip}
+    return identify(headers, None, {"MARGINX_PROXY_SECRET": "test-secret-not-real"})
+
+
+def test_two_64s_in_one_48_do_not_block_each_other():
     clock = Clock()
     start_of_day(clock)
     limiter = Limiter(clock)
-    from finance.safety.clientip import identify
+    for _ in range(5):
+        assert limiter.check("ai", proxied("2001:db8:aa:1::1")) is None
+    assert limiter.check("ai", proxied("2001:db8:aa:1::2")) is not None  # same /64: its own 5 are used
+    for _ in range(5):
+        assert limiter.check("ai", proxied("2001:db8:aa:2::1")) is None  # neighbour /64 unaffected
 
-    env = {"MARGINX_PROXY_SECRET": "test-secret-not-real"}
 
-    def caller(ip):
-        return identify({"x-marginx-proxy-secret": "test-secret-not-real", "x-marginx-client-ip": ip}, None, env)
+def test_rotating_through_many_64s_hits_the_48_limit():
+    clock = Clock()
+    start_of_day(clock)
+    limiter = Limiter(clock)
+    for n in range(20):
+        assert limiter.check("ai", proxied(f"2001:db8:aa:{n:x}::1")) is None  # 20 different /64s
+    refusal = limiter.check("ai", proxied("2001:db8:aa:ff::1"))  # a fresh /64, same /48
+    assert refusal is not None and refusal.rule.scope == "network" and refusal.rule.limit == 20
+    assert "Your network" in refusal.message()
+    assert limiter.check("ai", proxied("2001:db8:ab::1")) is None  # another /48
 
-    for n in range(5):
-        assert limiter.check("ai", caller(f"2001:db8:aa:{n:x}::1")) is None  # five different /64s
-    assert limiter.check("ai", caller("2001:db8:aa:ff::1")) is not None
-    assert limiter.check("ai", caller("2001:db8:ab::1")) is None  # another /48
-    # Studio still tells the /64s apart.
-    assert caller("2001:db8:aa:1::1").key != caller("2001:db8:aa:2::1").key
+
+def test_the_48_daily_limit_is_80():
+    clock = Clock()
+    start_of_day(clock)
+    limiter = Limiter(clock)
+    used = 0
+    while used < 80:
+        for _ in range(20):
+            assert limiter.check("ai", proxied(f"2001:db8:aa:{used:x}::1")) is None
+            used += 1
+        clock.now += 10 * MINUTE
+        if used % 40 == 0:
+            clock.now += HOUR  # stay under the global hourly cap
+    refusal = limiter.check("ai", proxied("2001:db8:aa:fff::1"))
+    assert refusal is not None and refusal.rule.scope == "network" and refusal.rule.limit == 80
+
+
+def test_ipv4_mapped_ipv6_shares_the_ipv4_limit():
+    clock = Clock()
+    start_of_day(clock)
+    limiter = Limiter(clock)
+    for _ in range(5):
+        assert limiter.check("ai", proxied("203.0.113.9")) is None
+    assert limiter.check("ai", proxied("::ffff:203.0.113.9")) is not None
+    assert proxied("::ffff:203.0.113.9").key == proxied("203.0.113.9").key == "ip:203.0.113.9"
+
+
+def test_studio_uses_the_64():
+    a, b = proxied("2001:db8:aa:1::1"), proxied("2001:db8:aa:2::1")
+    assert a.key_for("visitor") != b.key_for("visitor")
+    assert a.key_for("network") == b.key_for("network")
+    assert all(rule.scope == "visitor" for rule in limits_module().STUDIO_RULES["visitor"])
+
+
+def limits_module():
+    from finance.safety import limits
+
+    return limits
+
+
+# ---------------------------------------------------------------- artwork
+def test_artwork_allows_4_a_minute_and_10_a_day_per_visitor():
+    clock = Clock()
+    start_of_day(clock)
+    limiter = Limiter(clock)
+    for _ in range(4):
+        assert limiter.check("artwork", proxied("203.0.113.9")) is None
+    minute = limiter.check("artwork", proxied("203.0.113.9"))
+    assert minute is not None and minute.rule.code == "rate_limited"
+    assert limiter.check("artwork", proxied("203.0.113.10")) is None  # another visitor
+    for _ in range(6):
+        clock.now += MINUTE
+        assert limiter.check("artwork", proxied("203.0.113.9")) is None
+    clock.now += MINUTE
+    day = limiter.check("artwork", proxied("203.0.113.9"))
+    assert day is not None and day.rule.code == "visitor_daily_cap"
+    assert "midnight UTC" in day.message()
+
+
+def test_artwork_direct_callers_share_one_allowance_and_shared_mode_adds_nothing():
+    clock = Clock()
+    start_of_day(clock)
+    limiter = Limiter(clock)
+    for _ in range(4):
+        assert limiter.check("artwork", Caller("direct", "direct:all")) is None
+    assert limiter.check("artwork", Caller("direct", "direct:all")) is not None
+    for _ in range(50):
+        assert limiter.check("artwork", shared("76.76.21.1")) is None  # service-wide limits still apply in the service
 
 
 def test_memory_is_bounded_and_never_drops_ai_counters(monkeypatch):
@@ -319,3 +399,59 @@ def test_analyst_status_is_not_limited(app_client):
     from finance.safety.limits import GROUPS
 
     assert ("GET", "/api/v1/analyst/status") not in GROUPS
+
+
+# ------------------------------------------------------- artwork, through the app
+class _ArtStub:
+    def __init__(self):
+        self.calls = 0
+
+    def generate(self, category, description):
+        from finance.legends.artwork import Artwork
+
+        self.calls += 1
+        return Artwork(image=b"\xff\xd8\xff fake jpeg", media_type="image/jpeg")
+
+
+def test_artwork_limit_answers_in_the_artwork_error_shape(app_client, monkeypatch):
+    from finance.legends.routes import get_artwork_service
+    from main import app
+
+    stub = _ArtStub()
+    app.dependency_overrides[get_artwork_service] = lambda: stub  # never calls Cloudflare
+    monkeypatch.setenv("MARGINX_PROXY_SECRET", "test-secret-not-real")
+    headers = {"x-marginx-proxy-secret": "test-secret-not-real", "x-marginx-client-ip": "203.0.113.9"}
+    try:
+        codes = [
+            app_client.post("/api/v1/legends/artwork", json={"category": "textiles"}, headers=headers).status_code
+            for _ in range(5)
+        ]
+        assert codes == [200, 200, 200, 200, 429]
+        refused = app_client.post("/api/v1/legends/artwork", json={"category": "textiles"}, headers=headers)
+        body = refused.json()
+        assert body["detail"]["code"] == "rate_limited"
+        assert "4 pictures a minute" in body["detail"]["message"]
+        assert int(refused.headers["retry-after"]) > 0
+        assert stub.calls == 4  # refused requests never reach the artwork service
+    finally:
+        app.dependency_overrides.pop(get_artwork_service, None)
+
+
+@pytest.mark.parametrize(
+    ("secret", "sent"),
+    [("", ""), ("test-secret-not-real", "test-secret-not-real"), ("test-secret-not-real", "test-secret-wrong")],
+)
+def test_safety_check_returns_only_fixed_words_and_booleans(app_client, monkeypatch, secret, sent):
+    if secret:
+        monkeypatch.setenv("MARGINX_PROXY_SECRET", secret)
+    headers = {"x-marginx-client-ip": "2001:db8:aa:1::1", "x-forwarded-for": "198.51.100.7"}
+    if sent:
+        headers["x-marginx-proxy-secret"] = sent
+    response = app_client.get("/api/v1/safety/check", headers=headers)
+    body = response.json()
+    assert set(body) == {"mode", "proxyHeaderReceived", "visitorIpReceived"}
+    assert body["mode"] in {"shared", "visitor", "direct"}
+    assert isinstance(body["proxyHeaderReceived"], bool) and isinstance(body["visitorIpReceived"], bool)
+    for fragment in ("2001", "198.51", "test-secret", "secret-not", "not-real", "wrong"):
+        assert fragment not in response.text
+    assert not any(name.startswith("x-marginx") for name in response.headers)

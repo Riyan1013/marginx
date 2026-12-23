@@ -104,10 +104,11 @@ def test_scoped_ipv6_does_not_crash():
     assert peer_address({"x-forwarded-for": "fe80::1%x"}, None) == "fe80::/64"
 
 
-def test_ai_key_groups_ipv6_by_48():
+def test_network_key_groups_ipv6_by_48():
     headers = {"x-marginx-proxy-secret": SECRET, "x-marginx-client-ip": "2001:db8:1:2::1"}
     caller = identify(headers, None, environ=ENV)
-    assert caller.key == "ip:2001:db8:1:2::/64"
-    assert caller.key_for("ai") == "ip:2001:db8:1::/48"
+    assert caller.key_for("visitor") == "ip:2001:db8:1:2::/64"
+    assert caller.key_for("network") == "net:2001:db8:1::/48"
     ipv4 = identify(dict(headers, **{"x-marginx-client-ip": "203.0.113.9"}), None, environ=ENV)
-    assert ipv4.key_for("ai") == ipv4.key == "ip:203.0.113.9"
+    assert ipv4.key_for("visitor") == "ip:203.0.113.9"
+    assert ipv4.key_for("network") == "net:203.0.113.9"
