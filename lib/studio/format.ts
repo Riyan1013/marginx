@@ -3,6 +3,8 @@
  * Presentation only: no financial arithmetic happens here.
  */
 
+import { type InputKind, readStoredNumber, storedText } from "./number-input"
+
 const LOCALE = "en-US"
 
 const moneyFormatters = new Map<string, Intl.NumberFormat | null>()
@@ -69,30 +71,19 @@ export function formatRate(value: number, maxDigits = 4): string {
   }).format(withoutNegativeZero(value, maxDigits))
 }
 
-const NUMBER_PATTERN = /^[+-]?(\d+\.?\d*|\.\d+)$/
-
-/** Parses a user-typed number. Accepts thousands separators ("1,400.00"); returns null if not a number. */
+/**
+ * Reads STORED text (saved analyses, the demo, the form's stored values), the
+ * way every earlier version did. Typed text goes through readNumber in
+ * number-input.ts instead, which understands decimal commas.
+ */
 export function parseInputNumber(text: string): number | null {
-  const cleaned = text.replace(/[,\s]/g, "")
-  if (!NUMBER_PATTERN.test(cleaned)) return null
-  const value = Number(cleaned)
-  return Number.isFinite(value) ? value : null
+  return readStoredNumber(text)
 }
 
-export type InputKind = "money" | "percent" | "rate"
+export type { InputKind }
 
-/** Tidies a typed number on blur: money gets 2 decimals and grouping; percent/rate are trimmed. */
+/** Stored text for a number: money gets 2 decimals and grouping; percent/rate are trimmed. */
 export function formatInputNumber(text: string, kind: InputKind): string {
   const value = parseInputNumber(text)
-  if (value === null) return text
-  if (kind === "money") {
-    return new Intl.NumberFormat(LOCALE, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 6,
-    }).format(value)
-  }
-  return new Intl.NumberFormat(LOCALE, {
-    maximumFractionDigits: kind === "rate" ? 12 : 6,
-    useGrouping: false,
-  }).format(value)
+  return value === null ? text : storedText(value, kind)
 }

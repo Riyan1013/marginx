@@ -15,6 +15,7 @@ import type {
 } from "@/types/studio"
 import { defaultMarketFor } from "@/lib/markets"
 import { type InputKind, formatInputNumber, parseInputNumber } from "./format"
+import { type FieldNote, type NumberStyle, type TypedText, fieldState } from "./number-input"
 import { DEFAULT_QUOTE, conventionalQuote, flipQuote, invertRateText, quotePair } from "./quote"
 
 export const NUMERIC_FIELDS: readonly NumericField[] = [
@@ -70,6 +71,16 @@ export type FieldPath =
   | `${ScenarioKey}.${NumericField}`
 
 export type FieldErrors = Partial<Record<FieldPath, string>>
+
+/** Address of one numeric input. */
+export type NumericPath = `${ScenarioKey}.${NumericField}`
+
+export function isNumericPath(path: FieldPath): path is NumericPath {
+  return path.includes(".")
+}
+
+/** Text the user typed into numeric fields, kept so it can be read again in another number style. */
+export type TypedInputs = Partial<Record<NumericPath, TypedText>>
 
 export function blankValues(): FieldValues {
   return {
@@ -132,6 +143,72 @@ export function tidyValue(path: FieldPath, value: string): string {
   return formatInputNumber(value.trim(), inputKind(field))
 }
 
+export interface ResolvedForm {
+  /** Stored-format text for every field: what requests are built from and what Save writes. */
+  values: StudioForm
+  /** What each input shows, in the chosen number style. */
+  shown: StudioForm
+  notes: Partial<Record<NumericPath, FieldNote>>
+  /** Typed text that is not a number: never sent. */
+  inputErrors: FieldErrors
+}
+
+const ALL_SCENARIOS: readonly ScenarioKey[] = ["base", "best", "worst"]
+
+/**
+ * Combines the stored form with what the user typed. Fields the user has not
+ * typed in keep their stored text, so a style switch only changes how they look.
+ */
+export function resolveForm(form: StudioForm, typed: TypedInputs, style: NumberStyle): ResolvedForm {
+  const values: StudioForm = { ...form }
+  const shown: StudioForm = { ...form }
+  const notes: ResolvedForm["notes"] = {}
+  const inputErrors: FieldErrors = {}
+  for (const scenario of ALL_SCENARIOS) {
+    values[scenario] = { ...form[scenario] }
+    shown[scenario] = { ...form[scenario] }
+    for (const field of NUMERIC_FIELDS) {
+      const path: NumericPath = `${scenario}.${field}`
+      const state = fieldState(form[scenario][field], typed[path], inputKind(field), style)
+      values[scenario][field] = state.stored
+      shown[scenario][field] = state.shown
+      if (state.note) notes[path] = state.note
+      if (state.error) inputErrors[path] = state.error
+    }
+  }
+  return { values, shown, notes, inputErrors }
+}
+
+/** Keeps typed text only for the fields a change (market, swap, flip, clear) left as they were. */
+export function keepTyped(typed: TypedInputs, before: StudioForm, after: StudioForm): TypedInputs {
+  const kept: TypedInputs = {}
+  for (const [path, entry] of Object.entries(typed) as [NumericPath, TypedText][]) {
+    if (getValue(before, path) === getValue(after, path)) kept[path] = entry
+  }
+  return kept
+}
+
+/**
+ * Before the number style changes: every ambiguous typed field except `keep`
+ * (the one whose note asked for the switch) is fixed at its current value, so
+ * a switch re-reads only the field being corrected.
+ */
+export function pinAmbiguous(
+  form: StudioForm,
+  typed: TypedInputs,
+  resolved: Pick<ResolvedForm, "values" | "notes">,
+  keep?: NumericPath,
+): { form: StudioForm; typed: TypedInputs } {
+  let nextForm = form
+  const nextTyped: TypedInputs = { ...typed }
+  for (const path of Object.keys(typed) as NumericPath[]) {
+    if (path === keep || resolved.notes[path]?.kind !== "ambiguous") continue
+    nextForm = setValue(nextForm, path, getValue(resolved.values, path))
+    delete nextTyped[path]
+  }
+  return { form: nextForm, typed: nextTyped }
+}
+
 export type BuildResult =
   | { kind: "empty" }
   | { kind: "invalid"; errors: FieldErrors }
@@ -143,8 +220,14 @@ const CURRENCY_PATTERN = /^[A-Z]{3}$/
  * Turns the typed form into an API request, or explains why it cannot yet.
  * `supported` (the engine's currency codes, when known) flags unsupported
  * currencies before the request is sent; the backend checks again either way.
+ * `form` holds stored-format text (see resolveForm), read the way it always was.
  */
-export function buildRequest(form: StudioForm, supported: ReadonlySet<string> | null = null): BuildResult {
+export function buildRequest(
+  form: StudioForm,
+  supported: ReadonlySet<string> | null = null,
+  /** Typed text that is not a number (from resolveForm): those fields are never sent. */
+  inputErrors: FieldErrors = {},
+): BuildResult {
   if (NUMERIC_FIELDS.every((field) => form.base[field].trim() === "")) {
     return { kind: "empty" }
   }
@@ -162,6 +245,11 @@ export function buildRequest(form: StudioForm, supported: ReadonlySet<string> | 
 
   const base: Partial<Record<NumericField, number>> = {}
   for (const field of NUMERIC_FIELDS) {
+    const typedError = inputErrors[`base.${field}`]
+    if (typedError) {
+      errors[`base.${field}`] = typedError
+      continue
+    }
     const text = form.base[field].trim()
     if (text === "") {
       errors[`base.${field}`] = "Required"
@@ -175,6 +263,11 @@ export function buildRequest(form: StudioForm, supported: ReadonlySet<string> | 
   const overrides = (scenario: "best" | "worst"): ScenarioOverrides => {
     const result: ScenarioOverrides = {}
     for (const field of NUMERIC_FIELDS) {
+      const typedError = inputErrors[`${scenario}.${field}`]
+      if (typedError) {
+        errors[`${scenario}.${field}`] = typedError
+        continue
+      }
       const text = form[scenario][field].trim()
       if (text === "") continue // blank inherits from Base
       const value = parseInputNumber(text)

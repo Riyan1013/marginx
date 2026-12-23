@@ -1,13 +1,22 @@
 import type { NumericField } from "@/types/studio"
 import type { CurrencySupport } from "@/lib/studio/currencies"
-import { currencySymbol, formatRate, parseInputNumber } from "@/lib/studio/format"
-import type { FieldErrors, FieldPath, StudioForm } from "@/lib/studio/form"
+import { currencySymbol, formatRate } from "@/lib/studio/format"
+import type { FieldErrors, FieldPath, NumericPath, ResolvedForm, StudioForm } from "@/lib/studio/form"
+import { type NumberStyle, toStyle } from "@/lib/studio/number-input"
 import { quotePair } from "@/lib/studio/quote"
 import { MarketSelect } from "./market-select"
+import { FieldNoteText, NumberStyleControl } from "./number-style"
 import { Button, Card, Icon, SectionLabel, TextInput } from "./ui"
 
 interface InputPanelProps {
+  /** The form as shown (numbers in the chosen style). */
   form: StudioForm
+  /** The Base exchange rate as a number, when it is valid (for the reverse-rate helper). */
+  rateValue: number | null
+  notes: ResolvedForm["notes"]
+  numberStyle: NumberStyle
+  /** `keep`: the field whose note asked for the switch, the only one read again. */
+  onNumberStyle: (style: NumberStyle, keep?: NumericPath) => void
   errors: FieldErrors
   onChange: (path: FieldPath, value: string) => void
   onBlur: (path: FieldPath) => void
@@ -22,6 +31,10 @@ interface InputPanelProps {
 /** The Setup card: product, currencies, exchange rate and the Base assumptions. */
 export function InputPanel({
   form,
+  rateValue,
+  notes,
+  numberStyle,
+  onNumberStyle,
   errors,
   onChange,
   onBlur,
@@ -38,9 +51,15 @@ export function InputPanel({
   const targetSymbol = currencySymbol(target)
   // "1 {base} = rate {quoted}": written the way the user chose (market convention by default).
   const { base: rateBase, quoted: rateQuoted } = quotePair(form.exchangeRateQuote, source, target)
-  const typedRate = parseInputNumber(form.base.exchangeRate)
   const reverse =
-    typedRate !== null && typedRate > 0 ? `Same as 1 ${rateQuoted} = ${formatRate(1 / typedRate, 6)} ${rateBase}. ` : ""
+    rateValue !== null && rateValue > 0
+      ? `Same as 1 ${rateQuoted} = ${toStyle(formatRate(1 / rateValue, 6), numberStyle)} ${rateBase}. `
+      : ""
+  const noteFor = (path: NumericPath) => {
+    const note = notes[path]
+    return note ? <FieldNoteText note={note} onStyle={(style) => onNumberStyle(style, path)} /> : undefined
+  }
+  const rateNote = noteFor("base.exchangeRate")
 
   const base = (field: NumericField, props: { label: string; prefix?: string; suffix?: string; helper?: string }) => {
     const path: FieldPath = `base.${field}`
@@ -52,6 +71,7 @@ export function InputPanel({
         onChange={(value) => onChange(path, value)}
         onBlur={() => onBlur(path)}
         error={errors[path]}
+        note={noteFor(`base.${field}`)}
         {...props}
       />
     )
@@ -73,6 +93,8 @@ export function InputPanel({
           onCalculate()
         }}
       >
+        <NumberStyleControl style={numberStyle} onChange={(style) => onNumberStyle(style)} />
+
         <div className="flex flex-col gap-3">
           <SectionLabel>Product</SectionLabel>
           <TextInput
@@ -151,6 +173,14 @@ export function InputPanel({
                 onChange={(value) => onChange("base.exchangeRate", value)}
                 onBlur={() => onBlur("base.exchangeRate")}
                 error={errors["base.exchangeRate"]}
+                note={
+                  rateNote && (
+                    <span>
+                      {rateNote}
+                      {reverse && <span className="block text-ink-3">{reverse.trim()}</span>}
+                    </span>
+                  )
+                }
                 suffix={rateQuoted}
                 helper={`${reverse}Manual entry.`}
               />

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useEngineStatus } from "@/components/shell/engine-status"
 import { saveAnalysis } from "@/lib/analyses/store"
 import type { ScenarioKey, StudioAnalysisRequest, StudioAnalysisResponse } from "@/types/studio"
@@ -8,20 +8,29 @@ import { analyse } from "@/lib/studio/api"
 import { useCurrencySupport } from "@/lib/studio/currencies"
 import { rateSentence } from "@/lib/studio/quote"
 import { DEMO_FORM, isDemoForm } from "@/lib/studio/demo"
+import { parseInputNumber } from "@/lib/studio/format"
 import {
   type FieldErrors,
   type FieldPath,
+  type NumericPath,
   type StudioForm,
+  type TypedInputs,
   blankValues,
   buildRequest,
   changeMarket,
   emptyForm,
   flipRateQuote,
   getValue,
+  isNumericPath,
+  keepTyped,
+  pinAmbiguous,
+  resolveForm,
   setValue,
   swapMarkets,
   tidyValue,
 } from "@/lib/studio/form"
+import type { NumberStyle } from "@/lib/studio/number-input"
+import { setNumberStyle, useNumberStyle } from "@/lib/studio/number-style"
 import { AnalystPanel } from "./analyst-panel"
 import { BreakEvenPanel } from "./breakeven-panel"
 import { CostBreakdown } from "./cost-breakdown"
@@ -120,7 +129,17 @@ interface StudioDashboardProps {
 }
 
 export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: initialSavedId = null, notice }: StudioDashboardProps) {
+  // Stored-format text; fields the user typed in are read from `typed` instead.
   const [form, setForm] = useState<StudioForm>(initialForm)
+  const [typed, setTyped] = useState<TypedInputs>({})
+  const numberStyle = useNumberStyle()
+  const { values, shown, notes, inputErrors } = useMemo(
+    () => resolveForm(form, typed, numberStyle),
+    [form, typed, numberStyle],
+  )
+  // Recalculate only when what would be sent changes: a number-style switch or
+  // a blur that only re-shows a value never triggers a request.
+  const inputKey = JSON.stringify({ values, inputErrors })
   const [trigger, setTrigger] = useState<Trigger>({ id: 0, immediate: true })
   const [result, setResult] = useState<StudioAnalysisResponse | null>(null)
   // The request that produced `result` (sensitivity and the AI Analyst re-use it).
@@ -144,13 +163,14 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
   const supportedCodes = support?.codes ?? null
   const lastSent = useRef<string | null>(null)
 
-  // Recalculate whenever the form changes (debounced) or a trigger fires (immediately).
+  // Recalculate whenever the inputs change (debounced) or a trigger fires (immediately).
   // All state updates happen in the timer callback, never synchronously in the effect body.
   useEffect(() => {
     const controller = new AbortController()
     const timer = window.setTimeout(
       async () => {
-        const built = buildRequest(form, supportedCodes)
+        const inputs = JSON.parse(inputKey) as { values: StudioForm; inputErrors: FieldErrors }
+        const built = buildRequest(inputs.values, supportedCodes, inputs.inputErrors)
         if (built.kind !== "ok") {
           setPending(false)
           setMessages([])
@@ -200,17 +220,26 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [form, trigger, report, supportedCodes])
+  }, [inputKey, trigger, report, supportedCodes])
 
   const recalculate = (immediate: boolean) =>
     setTrigger((current) => ({ id: current.id + 1, immediate }))
 
   const handleChange = (path: FieldPath, value: string) => {
-    setForm((current) => setValue(current, path, value))
+    if (isNumericPath(path)) setTyped((current) => ({ ...current, [path]: { text: value, editing: true } }))
+    else setForm((current) => setValue(current, path, value))
     recalculate(false)
   }
 
   const handleBlur = (path: FieldPath) => {
+    if (isNumericPath(path)) {
+      // Show the value in the chosen style; keep the typed text so a style switch can re-read it.
+      setTyped((current) => {
+        const entry = current[path]
+        return entry?.editing ? { ...current, [path]: { ...entry, editing: false } } : current
+      })
+      return
+    }
     setForm((current) => {
       const tidy = tidyValue(path, getValue(current, path))
       return tidy === getValue(current, path) ? current : setValue(current, path, tidy)
@@ -219,6 +248,7 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
 
   const loadForm = (next: StudioForm) => {
     setForm(next)
+    setTyped({})
     setRouteNotice(null)
     recalculate(true)
   }
@@ -230,44 +260,68 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
       setResultRequest(null)
     }
     setForm(next)
+    setTyped(keepTyped(typed, values, next))
     setRouteNotice(routeNote)
     recalculate(true)
   }
 
   const handleMarket = (side: "source" | "target", market: string, currency: string) => {
-    const change = changeMarket(form, side, market, currency)
+    const change = changeMarket(values, side, market, currency)
     applyRouteChange(change.form, change.notice)
   }
 
   const handleSwap = () => {
-    const change = swapMarkets(form)
+    const change = swapMarkets(values)
     applyRouteChange(change.form, change.notice)
   }
 
   // Same rate written the other way round: results stay valid and recalculate in the new quote.
   const handleFlipQuote = () => {
-    setForm((current) => flipRateQuote(current))
+    let next = flipRateQuote(values)
+    // A rate that is not a number yet stays as typed, so it is never turned into one.
+    for (const scenario of ["base", "best", "worst"] as const) {
+      const path = `${scenario}.exchangeRate` as const
+      if (inputErrors[path]) next = setValue(next, path, getValue(values, path))
+    }
+    setForm(next)
+    setTyped(keepTyped(typed, values, next))
     recalculate(true)
   }
 
-  const isSaved = savedSnapshot !== null && savedSnapshot === JSON.stringify(form)
-  const canSave = phase === "ready" && !pending && !isSaved
+  // Only the field whose note asked for the switch (`keep`) is read again in the new style.
+  const changeNumberStyle = (style: NumberStyle, keep?: NumericPath) => {
+    if (style === numberStyle) return
+    const pinned = pinAmbiguous(form, typed, { values, notes }, keep)
+    setForm(pinned.form)
+    setTyped(pinned.typed)
+    setNumberStyle(style)
+    if (keep) recalculate(true)
+  }
 
+  const isSaved = savedSnapshot !== null && savedSnapshot === JSON.stringify(values)
+  const canSave = phase === "ready" && !pending && !isSaved && Object.keys(inputErrors).length === 0
+
+  // Saves stored-format text ("1,400.00", "1.085"), the same format as before.
   const handleSave = () => {
-    const id = saveAnalysis({ id: savedId, name: form.productName, form })
+    const id = saveAnalysis({ id: savedId, name: values.productName, form: values })
     if (!id) {
       setSaveFailed(true)
       return
     }
     setSaveFailed(false)
     setSavedId(id)
-    setSavedSnapshot(JSON.stringify(form))
+    setSavedSnapshot(JSON.stringify(values))
     // Keep the URL pointing at this analysis so a refresh or a shared bookmark reopens it.
     window.history.replaceState(null, "", `/studio?analysis=${encodeURIComponent(id)}`)
   }
 
-  const clearOverrides = () =>
-    loadForm({ ...form, best: blankValues(), worst: blankValues() })
+  const clearOverrides = () => {
+    const next = { ...values, best: blankValues(), worst: blankValues() }
+    setForm(next)
+    setTyped(keepTyped(typed, values, next))
+    setRouteNotice(null)
+    recalculate(true)
+  }
 
   // Results stay on screen (dimmed) while refreshing or while the inputs are invalid.
   const stale = phase !== "ready" || pending
@@ -286,9 +340,9 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
     <div className="flex min-h-screen flex-col">
       <TopBar
         productName={form.productName.trim()}
-        isDemo={isDemoForm(form)}
+        isDemo={isDemoForm(values)}
         onLoadDemo={() => loadForm(DEMO_FORM)}
-        onReset={() => loadForm(emptyForm(form))}
+        onReset={() => loadForm(emptyForm(values))}
         save={{
           label: isSaved ? "Saved" : savedId ? "Save changes" : "Save analysis",
           saved: isSaved,
@@ -305,12 +359,16 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
               open={setupOpen}
               locked={setupOpen && !setupExpanded}
               onToggle={() => setSetupExpanded((open) => !open)}
-              summary={setupSummary(form)}
+              summary={setupSummary(shown)}
               errorCount={setupErrorCount}
             />
             <div id="setup-panel" className={cx(setupOpen ? "block" : "hidden", "xl:block")}>
               <InputPanel
-                form={form}
+                form={shown}
+                rateValue={inputErrors["base.exchangeRate"] ? null : parseInputNumber(values.base.exchangeRate)}
+                notes={notes}
+                numberStyle={numberStyle}
+                onNumberStyle={changeNumberStyle}
                 errors={errors}
                 onChange={handleChange}
                 onBlur={handleBlur}
@@ -376,7 +434,10 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
 
             {/* Inputs: never dimmed, always editable (it is how invalid overrides get fixed). */}
             <ScenarioGrid
-              form={form}
+              form={shown}
+              values={values}
+              notes={notes}
+              onNumberStyle={changeNumberStyle}
               errors={errors}
               onChange={handleChange}
               onBlur={handleBlur}
