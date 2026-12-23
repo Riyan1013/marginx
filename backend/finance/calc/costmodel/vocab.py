@@ -8,6 +8,7 @@ Constants, enums and codes only. The category table extends Cost-Line Schema
 
 from __future__ import annotations
 
+from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Mapping
@@ -133,6 +134,18 @@ class BreakEvenRateKind(StrEnum):
 DUTY_PAYERS = frozenset({Payer.SELLER, Payer.BUYER})
 
 ROUNDED_FOR_DISPLAY_NOTE = "Figures rounded for display"
+
+#: Status tolerance, for calculation residue only. Arithmetic runs at 60
+#: significant digits, so a profit that is truly zero can come out as a few
+#: units in the 60th digit: 1E-60 when three one-third conversions are added.
+#: Even a profit of 10^12 leaves residue below 1e-47. Any real result is
+#: millions of times larger than 1e-40 (the smallest typed amount is 1e-6),
+#: so only residue is treated as zero. It is not a cent, and not today's
+#: 1e-9 x price: those would hide real losses.
+STATUS_ZERO_TOLERANCE = Decimal("1e-40")
+
+LOSS_UNDER_A_CENT = "Loss of less than 0.01"
+PROFIT_UNDER_A_CENT = "Profit of less than 0.01"
 RATE_WARNING_TEXT = (
     "This rate was entered more than 5 days ago. Check it is still current."
 )

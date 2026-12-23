@@ -32,6 +32,9 @@ from .vocab import (
     RATE_SOURCE_TYPED,
     RATE_WARNING_AFTER_DAYS,
     RATE_WARNING_TEXT,
+    LOSS_UNDER_A_CENT,
+    PROFIT_UNDER_A_CENT,
+    STATUS_ZERO_TOLERANCE,
     Code,
     CostCurrency,
     FeeBase,
@@ -103,6 +106,9 @@ class _Model:
             + self.insurance + self.brokerage + self.seller_duty + self.advertising_flat
         )
 
+        # Recovered stock value matters only when orders are returned.
+        self.recovered = inputs.returns.recovered_value if inputs.returns.rate > 0 else ZERO
+
         # S: home-currency costs per unit, in the home currency (section 10.2).
         self.home_costs = sum(
             (getattr(inputs, name).value / getattr(inputs, name).units
@@ -149,7 +155,7 @@ class _Model:
         returned_result = (
             kept_share * x_net - fees_kept - self.order_fee - returned_fx_fee
             - self.outbound - inp.advertising_rate * x_net - self.product
-            + r.recovered_value - r.return_shipping
+            + self.recovered - r.return_shipping
         )
         returns_line = r.rate * (profit_if_kept - returned_result)
         expected_profit = profit_if_kept - returns_line
@@ -299,12 +305,19 @@ def _evaluate(inputs: CostModelInputs, run_date: date | None) -> CostModelResult
         warnings.append(Warning(Code.RATE_ENTERED_OVER_5_DAYS_AGO, RATE_WARNING_TEXT))
 
     # Status follows the unrounded profit (CM-1), not the displayed one.
-    if p.expected_profit > 0:
+    # Only calculation residue counts as zero (STATUS_ZERO_TOLERANCE).
+    if p.expected_profit > STATUS_ZERO_TOLERANCE:
         status = ResultStatus.PROFITABLE
-    elif p.expected_profit < 0:
+    elif p.expected_profit < -STATUS_ZERO_TOLERANCE:
         status = ResultStatus.LOSS
     else:
         status = ResultStatus.BREAK_EVEN
+    # A label that agrees with a profit displayed as 0.00.
+    status_note = None
+    if display.expected_profit == 0 and status is ResultStatus.LOSS:
+        status_note = LOSS_UNDER_A_CENT
+    elif display.expected_profit == 0 and status is ResultStatus.PROFITABLE:
+        status_note = PROFIT_UNDER_A_CENT
 
     return CostModelResult(
         calculation_version=CALCULATION_VERSION,
@@ -335,6 +348,7 @@ def _evaluate(inputs: CostModelInputs, run_date: date | None) -> CostModelResult
             fx.quote if fx is not None else None,
         ),
         status=status,
+        status_note=status_note,
         warnings=tuple(warnings),
         rounded_for_display=rounded_for_display,
         display=display,

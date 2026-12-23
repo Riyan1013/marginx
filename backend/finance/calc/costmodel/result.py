@@ -96,6 +96,7 @@ class CostModelResult:
     break_even_rate: BreakEvenRate
 
     status: ResultStatus
+    status_note: str | None  # "Loss of less than 0.01" when a loss displays as 0.00
     warnings: tuple[Warning, ...]
     rounded_for_display: bool
     display: Display

@@ -338,7 +338,8 @@ Return inputs and their defaults:
   share.
 - `returnShipping` (default 0) is the seller's cost of the return, in the selling currency.
 - `recoveredValue` (default 0, stock not resold) is what the returned stock is worth again, in the
-  selling currency. It must not exceed the converted product cost.
+  selling currency. When the return rate is above 0, it must not exceed the converted product cost.
+  When the return rate is 0, it is ignored.
 
 Rules:
 - Duty is not assumed refundable. **[Needs professional check]**
@@ -368,9 +369,19 @@ All results are computed unrounded (CM-1). The display column shows how each is 
 | Break-even price, exact | `x*` | Kept in the result data, 10 decimals |
 | Break-even exchange rate | Section 10.2 | 4 decimals |
 | Lines | Each line in section 4 | Half-up to the minor unit |
-| Status | Profitable, break-even or loss, from the sign of the **unrounded** expected profit (CM-1). A profit of −0.004 is a loss, though it shows as 0.00 | — |
+| Status | Profitable, break-even or loss, from the **unrounded** expected profit (CM-1), never from the displayed figure. A profit within `1e-40` of zero is break-even: see the note below the table | When a loss displays as 0.00, the label is **"Loss of less than 0.01"**; a profit that displays as 0.00 is **"Profit of less than 0.01"** |
 | `roundedForDisplay` | True when the displayed lines do not add up exactly to the displayed profit | The result shows **"Figures rounded for display"** |
 | `calculationVersion`, `rateSource`, `rateEnteredOn`, `includes_provider_margin` | Sections 6.2 and 12 | As stored |
+
+**Status tolerance, for calculation residue only.**
+- Arithmetic runs at 60 significant digits. A profit that is truly zero can come out a few units
+  in the 60th digit. For example, three costs of 1 INR at 3 INR per USD against a 1 USD price give
+  `1E-60` instead of 0.
+- Such residue is treated as zero: a profit with absolute value of at most `1e-40` is break-even.
+- Even a profit of 10^12 leaves residue below `1e-47`. The smallest typed amount is `0.000001`
+  (section 11), so any real result is far larger than `1e-40`.
+- The tolerance is deliberately not a cent, and not today's `1e-9 × price`. Those would call real
+  losses, such as −0.004 or −0.000001, break-even.
 
 ---
 

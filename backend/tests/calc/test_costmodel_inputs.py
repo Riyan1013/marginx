@@ -81,7 +81,7 @@ def test_invalid_inputs_are_refused(changes, field):
         ({"fx_fee_rate": D("0.02")}, "fx_fee_rate"),  # nothing is converted
         ({"product_cost": Amount(D("40"), CostCurrency.HOME)}, "product_cost.currency"),
         ({"home_currency": "JPY"}, "home_currency"),
-        ({"returns": Returns(recovered_value=D("40.01"))}, "returns.recovered_value"),
+        ({"returns": Returns(rate=D("0.1"), recovered_value=D("40.01"))}, "returns.recovered_value"),
     ],
 )
 def test_invalid_uk_inputs_are_refused(changes, field):
@@ -295,7 +295,56 @@ def test_status_break_even_when_profit_is_exactly_zero():
     assert result.status.value == "BREAK_EVEN"
 
 
-def test_status_follows_the_unrounded_profit():
+def test_true_zero_with_repeating_rate_residue_is_break_even():
+    """1 USD price, three costs of 1 INR at 3 INR per USD. Each converts to
+    0.333... (60 digits), so the true profit of zero comes out as 1E-60."""
+    inputs = CostModelInputs(
+        lane=Lane.IN_US, price=D("1"),
+        product_cost=Amount(D("1"), CostCurrency.HOME),
+        other_costs=Amount(D("1"), CostCurrency.HOME),
+        packaging=Amount(D("1"), CostCurrency.HOME),
+        fx=ExchangeRate(D("3")),
+    )
+    result = evaluate(inputs)
+    assert result.expected_profit != 0  # the residue is there
+    assert abs(result.expected_profit) < D("1e-50")
+    assert result.status.value == "BREAK_EVEN"
+    assert result.status_note is None
+
+
+def test_true_zero_with_residue_below_zero_is_break_even():
+    """Price 2 USD, three costs of 2 INR at 3: each is 0.666...67 (rounded
+    up in the 60th digit), so the true zero comes out as -4E-60."""
+    inputs = CostModelInputs(
+        lane=Lane.IN_US, price=D("2"),
+        product_cost=Amount(D("2"), CostCurrency.HOME),
+        other_costs=Amount(D("2"), CostCurrency.HOME),
+        packaging=Amount(D("2"), CostCurrency.HOME),
+        fx=ExchangeRate(D("3")),
+    )
+    result = evaluate(inputs)
+    assert result.expected_profit < 0  # the residue is below zero
+    assert abs(result.expected_profit) < D("1e-50")
+    assert result.status.value == "BREAK_EVEN"
+
+
+@pytest.mark.parametrize(
+    "price,cost,status,note",
+    [
+        ("10", "10.004", "LOSS", "Loss of less than 0.01"),
+        ("10", "10.000001", "LOSS", "Loss of less than 0.01"),
+        ("10.000001", "10", "PROFITABLE", "Profit of less than 0.01"),
+        ("10", "10.006", "LOSS", None),  # displays -0.01: no note needed
+    ],
+)
+def test_real_tiny_results_keep_their_status(price, cost, status, note):
+    result = evaluate(CostModelInputs(lane=Lane.GB_GB, price=D(price),
+                                      product_cost=Amount(D(cost))))
+    assert result.status.value == status
+    assert result.status_note == note
+
+
+def test_status_does_not_depend_on_the_rounded_figure():
     result = evaluate(CostModelInputs(lane=Lane.GB_GB, price=D("10"),
                                       product_cost=Amount(D("10.004"))))
     assert result.display.expected_profit == D("0.00")
@@ -364,8 +413,16 @@ def test_returns_that_improve_profit_with_an_fx_fee():
 
 def test_recovered_value_limit_uses_the_converted_product_cost():
     # 1680 INR at 84 is 20.00 USD.
-    evaluate(replace(EX1, returns=Returns(recovered_value=D("20.00"))))
-    assert "returns.recovered_value" in _fields(replace(EX1, returns=Returns(recovered_value=D("20.01"))))
+    evaluate(replace(EX1, returns=Returns(rate=D("0.1"), recovered_value=D("20.00"))))
+    refused = replace(EX1, returns=Returns(rate=D("0.1"), recovered_value=D("20.01")))
+    assert "returns.recovered_value" in _fields(refused)
+
+
+def test_recovered_value_is_ignored_when_nothing_is_returned():
+    result = evaluate(replace(EX1, returns=Returns(recovered_value=D("500"))))
+    assert result.expected_profit == evaluate(EX1).expected_profit
+    assert result.returns_line == 0
+    assert result.returned_result == evaluate(EX1).returned_result
 
 
 def test_uk_insurance_rate_is_refused():

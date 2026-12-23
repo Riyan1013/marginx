@@ -301,6 +301,9 @@ def validate(inputs: CostModelInputs) -> None:
         raise CostModelInputError(tuple(problems))
 
     # ---- checks that need valid numbers and a valid rate
+    # The recovered value is ignored when nothing is returned (return rate 0).
+    if inputs.returns.rate == 0:
+        return
     with localcontext(make_context()):
         product_per_unit = to_selling(inputs, inputs.product_cost)
     if inputs.returns.recovered_value > product_per_unit:
