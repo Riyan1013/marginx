@@ -1,14 +1,18 @@
 import { useState } from "react"
 import type { NumericField } from "@/types/studio"
 import { currencySymbol } from "@/lib/studio/format"
+import type { NumberStyle } from "@/lib/studio/number-input"
 import { rateUnit } from "@/lib/studio/quote"
 import {
   FIELD_META,
   type FieldErrors,
   type FieldPath,
+  type NumericPath,
+  type ResolvedForm,
   type StudioForm,
   isOverridden,
 } from "@/lib/studio/form"
+import { FieldNoteText } from "./number-style"
 import { SCENARIO_META } from "./scenario-meta"
 import { Button, Card, Icon, TextInput, cx } from "./ui"
 
@@ -24,7 +28,13 @@ const ROW_GRID =
   "grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_7rem_minmax(0,11rem)_minmax(0,11rem)] sm:gap-x-4"
 
 interface ScenarioGridProps {
+  /** The form as shown (numbers in the chosen style). */
   form: StudioForm
+  /** Stored-format values, for telling which overrides differ from Base. */
+  values: StudioForm
+  notes: ResolvedForm["notes"]
+  /** `keep`: the field whose note asked for the switch, the only one read again. */
+  onNumberStyle: (style: NumberStyle, keep?: NumericPath) => void
   errors: FieldErrors
   onChange: (path: FieldPath, value: string) => void
   onBlur: (path: FieldPath) => void
@@ -35,7 +45,16 @@ interface ScenarioGridProps {
  * Best/Worst overrides. Blank cells inherit from Base (the placeholder shows the
  * Base value); a cell that differs from Base shows an accent dot.
  */
-export function ScenarioGrid({ form, errors, onChange, onBlur, onClearOverrides }: ScenarioGridProps) {
+export function ScenarioGrid({
+  form,
+  values,
+  notes,
+  onNumberStyle,
+  errors,
+  onChange,
+  onBlur,
+  onClearOverrides,
+}: ScenarioGridProps) {
   const [moreOpen, setMoreOpen] = useState(false)
   const source = form.sourceCurrency || "SRC"
   const target = form.targetCurrency || "TGT"
@@ -81,7 +100,8 @@ export function ScenarioGrid({ form, errors, onChange, onBlur, onClearOverrides 
           {baseText ? `${pre ?? ""}${baseText}${suffix ?? ""}` : "—"}
         </span>
         {(["best", "worst"] as const).map((scenario) => {
-          const path: FieldPath = `${scenario}.${field}`
+          const path = `${scenario}.${field}` as const
+          const note = notes[path]
           return (
             <div key={scenario} role="cell" className="flex flex-col gap-1">
               <span className={cx("text-[11px] font-semibold uppercase tracking-[0.06em] sm:hidden", SCENARIO_META[scenario].text)}>
@@ -99,7 +119,8 @@ export function ScenarioGrid({ form, errors, onChange, onBlur, onClearOverrides 
                 prefix={pre}
                 suffix={suffix}
                 error={errors[path]}
-                marked={isOverridden(form, scenario, field)}
+                note={note ? <FieldNoteText note={note} onStyle={(style) => onNumberStyle(style, path)} /> : undefined}
+                marked={!errors[path] && isOverridden(values, scenario, field)}
               />
             </div>
           )

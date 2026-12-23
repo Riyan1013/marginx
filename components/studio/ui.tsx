@@ -237,6 +237,8 @@ interface TextInputProps {
   suffix?: string
   error?: string
   helper?: string
+  /** Shown instead of the helper text, e.g. how a typed number was read. */
+  note?: ReactNode
   placeholder?: string
   numeric?: boolean
   mono?: boolean
@@ -259,6 +261,7 @@ export function TextInput({
   suffix,
   error,
   helper,
+  note,
   placeholder,
   numeric = false,
   mono = numeric,
@@ -268,7 +271,7 @@ export function TextInput({
   marked = false,
 }: TextInputProps) {
   const messageId = `${id}-message`
-  const message = error ?? helper
+  const message = error ?? note ?? helper
   return (
     <div className={cx("flex flex-col gap-1", className)}>
       {label && (

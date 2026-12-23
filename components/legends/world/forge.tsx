@@ -11,7 +11,7 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { type CSSProperties, type FormEvent, useId, useMemo, useState } from "react"
+import { type CSSProperties, type FormEvent, type ReactNode, useId, useMemo, useState } from "react"
 import { useEngineStatus } from "@/components/shell/engine-status"
 import { type SavedAnalysis, useHydrated, useSavedAnalyses } from "@/lib/analyses/store"
 import { CATEGORIES, type CategoryKey, guessCategory } from "@/lib/legends/categories"
@@ -21,7 +21,11 @@ import type { InputSource } from "@/lib/legends/types"
 import { useCurrencySupport } from "@/lib/studio/currencies"
 import { isDemoForm } from "@/lib/studio/demo"
 import { formatMoney, formatRate, parseInputNumber } from "@/lib/studio/format"
+import { FIELD_META, NUMERIC_FIELDS, inputKind } from "@/lib/studio/form"
+import { type FieldNote, type NumberStyle, fieldState, noteText } from "@/lib/studio/number-input"
+import { setNumberStyle, useNumberStyle } from "@/lib/studio/number-style"
 import type { ExchangeRateQuote, NumericField, ScenarioInputs } from "@/types/studio"
+import { FieldNoteText } from "@/components/studio/number-style"
 import { CardDefs } from "../card-art"
 import { CategoryEmblem } from "../emblems"
 import { TIER_THEMES } from "../tier-themes"
@@ -74,13 +78,46 @@ function figuresFrom(analysis: SavedAnalysis): Figures {
 
 type Errors = Partial<Record<NumericField | "productName" | "currency", string>>
 
-function validate(figures: Figures): { errors: Errors; inputs: ScenarioInputs | null } {
+/** What the user typed into each figure, read in the chosen number style. */
+type Typed = Partial<Record<NumericField, string>>
+
+interface ResolvedFigures {
+  /** Stored-format text ("1,400.00", "1.085"), read the way it always was. */
+  figures: Figures
+  /** What each input shows. */
+  shown: Figures
+  notes: Partial<Record<NumericField, FieldNote>>
+  /** Typed text that is not a number: never sent. */
+  inputErrors: Errors
+}
+
+function resolveFigures(figures: Figures, typed: Typed, style: NumberStyle): ResolvedFigures {
+  const values = { ...figures.values }
+  const shownValues = { ...figures.values }
+  const notes: ResolvedFigures["notes"] = {}
+  const inputErrors: Errors = {}
+  for (const field of NUMERIC_FIELDS) {
+    const text = typed[field]
+    const state = fieldState(figures.values[field], text === undefined ? undefined : { text, editing: true }, inputKind(field), style)
+    values[field] = state.stored
+    shownValues[field] = state.shown
+    if (state.note) notes[field] = state.note
+    if (state.error) inputErrors[field] = state.error
+  }
+  return { figures: { ...figures, values }, shown: { ...figures, values: shownValues }, notes, inputErrors }
+}
+
+function validate(figures: Figures, inputErrors: Errors = {}): { errors: Errors; inputs: ScenarioInputs | null } {
   const errors: Errors = {}
   if (!figures.productName.trim()) errors.productName = "Give the product a name"
   const inputs = {} as Record<NumericField, number>
   for (const field of Object.keys(figures.values) as NumericField[]) {
     if (field === "exchangeRate" && figures.sourceCurrency === figures.targetCurrency) {
       inputs.exchangeRate = 1 // same currency: no exchange rate, the engine takes 1
+      continue
+    }
+    if (inputErrors[field]) {
+      errors[field] = inputErrors[field]
       continue
     }
     const text = figures.values[field].trim()
@@ -107,6 +144,8 @@ export function ForgeStudio({ fromAnalysis }: { fromAnalysis?: string }) {
   const [mode, setMode] = useState<"saved" | "manual" | null>(null)
   const [analysisId, setAnalysisId] = useState<string | null>(fromAnalysis ?? null)
   const [figures, setFigures] = useState<Figures>(BLANK)
+  const [typed, setTyped] = useState<Typed>({})
+  const numberStyle = useNumberStyle()
   const [source, setSource] = useState<InputSource>("entered")
 
   const [category, setCategory] = useState<CategoryKey | null>(null)
@@ -120,7 +159,10 @@ export function ForgeStudio({ fromAnalysis }: { fromAnalysis?: string }) {
 
   const effectiveMode = mode ?? (hydrated && saved.length > 0 ? "saved" : "manual")
   const selected = saved.find((a) => a.id === analysisId) ?? (effectiveMode === "saved" ? saved[0] : undefined)
-  const active: Figures = effectiveMode === "saved" && selected ? figuresFrom(selected) : figures
+  const manual = resolveFigures(figures, typed, numberStyle)
+  const usingSaved = effectiveMode === "saved" && selected !== undefined
+  // A saved analysis is forged from its stored text, read exactly as before.
+  const active: Figures = usingSaved ? figuresFrom(selected) : manual.figures
   const activeSource: InputSource =
     effectiveMode === "saved" && selected ? (isDemoForm(selected.form) ? "demo" : "saved") : source
   const shownCategory = category ?? guessCategory(active.productName)
@@ -130,20 +172,37 @@ export function ForgeStudio({ fromAnalysis }: { fromAnalysis?: string }) {
   const editSaved = () => {
     if (selected) {
       setFigures(figuresFrom(selected))
+      setTyped({})
       setSource("entered")
     }
     setMode("manual")
   }
 
+  // Only the field whose note asked for the switch (`keep`) is read again in the new
+  // style; every other ambiguous typed figure keeps the value it has now.
+  const changeNumberStyle = (style: NumberStyle, keep?: NumericField) => {
+    if (style === numberStyle) return
+    const nextTyped: Typed = { ...typed }
+    const values = { ...figures.values }
+    for (const field of Object.keys(typed) as NumericField[]) {
+      if (field === keep || manual.notes[field]?.kind !== "ambiguous") continue
+      values[field] = manual.figures.values[field]
+      delete nextTyped[field]
+    }
+    setFigures({ ...figures, values })
+    setTyped(nextTyped)
+    setNumberStyle(style)
+  }
+
   const setValue = (field: NumericField, value: string) => {
-    setFigures((f) => ({ ...f, values: { ...f.values, [field]: value } }))
+    setTyped((t) => ({ ...t, [field]: value }))
     setErrors((e) => ({ ...e, [field]: undefined }))
   }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (phase === "forging") return
-    const { errors: found, inputs } = validate(active)
+    const { errors: found, inputs } = validate(active, usingSaved ? {} : manual.inputErrors)
     setErrors(found)
     if (!inputs) {
       if (effectiveMode === "saved") editSaved() // show the fields that need fixing
@@ -216,10 +275,14 @@ export function ForgeStudio({ fromAnalysis }: { fromAnalysis?: string }) {
                   setCategory(null)
                 }}
                 onEdit={editSaved}
+                numberStyle={numberStyle}
               />
             ) : (
               <ManualFields
-                figures={figures}
+                figures={manual.shown}
+                notes={manual.notes}
+                numberStyle={numberStyle}
+                onNumberStyle={changeNumberStyle}
                 errors={errors}
                 currencies={currencies}
                 onName={(value) => {
@@ -352,14 +415,21 @@ function SavedPicker({
   selected,
   onSelect,
   onEdit,
+  numberStyle,
 }: {
   saved: readonly SavedAnalysis[]
   selected: SavedAnalysis
   onSelect: (id: string) => void
   onEdit: () => void
+  numberStyle: NumberStyle
 }) {
   const id = useId()
   const f = selected.form
+  // Text saved before decimal commas were understood keeps its number; say how it was read.
+  const earlier = NUMERIC_FIELDS.flatMap((field) => {
+    const note = fieldState(f.base[field], undefined, inputKind(field), numberStyle).note
+    return note?.kind === "earlierVersion" ? [`${FIELD_META[field].label}: ${noteText(note).text}`] : []
+  })
   const v = (field: NumericField) => parseInputNumber(f.base[field])
   const money = (field: NumericField, currency: string) => {
     const value = v(field)
@@ -407,6 +477,11 @@ function SavedPicker({
           </>
         )}
       </dl>
+      {earlier.map((line) => (
+        <p key={line} className="lgw-hint text-warn">
+          {line}
+        </p>
+      ))}
       <p className="lgw-hint">
         The Base scenario of this analysis is forged.{" "}
         <button type="button" className="lgw-link" onClick={onEdit}>
@@ -424,6 +499,9 @@ function SavedPicker({
 
 function ManualFields({
   figures,
+  notes,
+  numberStyle,
+  onNumberStyle,
   errors,
   currencies,
   onName,
@@ -432,6 +510,10 @@ function ManualFields({
   hasSaved,
 }: {
   figures: Figures
+  notes: Partial<Record<NumericField, FieldNote>>
+  numberStyle: NumberStyle
+  /** `keep`: the figure whose note asked for the switch, the only one read again. */
+  onNumberStyle: (style: NumberStyle, keep?: NumericField) => void
   errors: Errors
   currencies: readonly string[]
   onName: (value: string) => void
@@ -440,6 +522,10 @@ function ManualFields({
   hasSaved: boolean
 }) {
   const same = figures.sourceCurrency === figures.targetCurrency
+  const noteFor = (field: NumericField) => {
+    const note = notes[field]
+    return note ? <FieldNoteText note={note} onStyle={(style) => onNumberStyle(style, field)} buttonClassName="lgw-link" /> : undefined
+  }
   return (
     <div className="flex flex-col gap-5">
       {!hasSaved && (
@@ -451,6 +537,17 @@ function ManualFields({
           and it appears here ready to forge.
         </p>
       )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="lgw-label">Number format</span>
+        <div className="lgw-seg" role="group" aria-label="Number format">
+          <button type="button" aria-pressed={numberStyle === "dot"} onClick={() => onNumberStyle("dot")}>
+            1,234.56
+          </button>
+          <button type="button" aria-pressed={numberStyle === "comma"} onClick={() => onNumberStyle("comma")}>
+            1.234,56
+          </button>
+        </div>
+      </div>
       <TextField label="Product name" value={figures.productName} onChange={onName} error={errors.productName} placeholder="e.g. Handmade Leather Wallet" maxLength={120} />
       <div className="grid grid-cols-2 gap-4">
         {(["sourceCurrency", "targetCurrency"] as const).map((side) => (
@@ -474,19 +571,21 @@ function ManualFields({
             value={figures.values[field]}
             onChange={(value) => onValue(field, value)}
             error={errors[field]}
+            note={noteFor(field)}
             hint={hint}
             suffix={side === "source" ? figures.sourceCurrency : figures.targetCurrency}
             numeric
           />
         ))}
-        <TextField label="Platform fee" value={figures.values.platformFeePercent} onChange={(value) => onValue("platformFeePercent", value)} error={errors.platformFeePercent} hint="Percent of the selling price" suffix="%" numeric />
-        <TextField label="Payment fee" value={figures.values.paymentFeePercent} onChange={(value) => onValue("paymentFeePercent", value)} error={errors.paymentFeePercent} hint="Percent of the selling price" suffix="%" numeric />
+        <TextField label="Platform fee" value={figures.values.platformFeePercent} onChange={(value) => onValue("platformFeePercent", value)} error={errors.platformFeePercent} note={noteFor("platformFeePercent")} hint="Percent of the selling price" suffix="%" numeric />
+        <TextField label="Payment fee" value={figures.values.paymentFeePercent} onChange={(value) => onValue("paymentFeePercent", value)} error={errors.paymentFeePercent} note={noteFor("paymentFeePercent")} hint="Percent of the selling price" suffix="%" numeric />
         {!same && (
           <TextField
             label="Exchange rate"
             value={figures.values.exchangeRate}
             onChange={(value) => onValue("exchangeRate", value)}
             error={errors.exchangeRate}
+            note={noteFor("exchangeRate")}
             prefix={figures.quote === "source_per_target" ? `1 ${figures.targetCurrency} =` : `1 ${figures.sourceCurrency} =`}
             suffix={figures.quote === "source_per_target" ? figures.sourceCurrency : figures.targetCurrency}
             numeric
@@ -502,6 +601,7 @@ function TextField({
   value,
   onChange,
   error,
+  note,
   hint,
   placeholder,
   prefix,
@@ -513,6 +613,8 @@ function TextField({
   value: string
   onChange: (value: string) => void
   error?: string
+  /** Shown instead of the hint, e.g. how a typed number was read. */
+  note?: ReactNode
   hint?: string
   placeholder?: string
   prefix?: string
@@ -521,7 +623,7 @@ function TextField({
   maxLength?: number
 }) {
   const id = useId()
-  const describedBy = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined
+  const describedBy = [(note || hint) && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined
   const prefixWidth = prefix ? Math.max(46, prefix.length * 7.4 + 18) : 0
   return (
     <div className="lgw-field">
@@ -550,9 +652,9 @@ function TextField({
           {error}
         </span>
       ) : (
-        hint && (
+        (note || hint) && (
           <span id={`${id}-hint`} className="lgw-hint">
-            {hint}
+            {note ?? hint}
           </span>
         )
       )}
