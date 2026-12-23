@@ -17,6 +17,8 @@ export const ANALYSIS_ENDPOINT = "/api/v1/studio/analysis"
 export type AnalyseOutcome =
   | { kind: "ok"; data: StudioAnalysisResponse }
   | { kind: "invalid"; errors: FieldErrors; messages: string[] }
+  /** Too many recalculations (HTTP 429): retry after the given seconds. */
+  | { kind: "limited"; message: string; retryAfterSeconds: number }
   | { kind: "unreachable" }
   | { kind: "aborted" }
 
@@ -47,6 +49,16 @@ export async function analyse(
       const detail = Array.isArray(body.detail) ? body.detail : []
       return { kind: "invalid", ...errorsFromApi(detail) }
     }
+    if (response.status === 429) {
+      const body = (await response.json().catch(() => null)) as { detail?: unknown; retryAfterSeconds?: unknown } | null
+      const seconds = Number(body?.retryAfterSeconds ?? response.headers.get("retry-after"))
+      return {
+        kind: "limited",
+        message:
+          typeof body?.detail === "string" ? body.detail : "You are recalculating very fast. Results will update shortly.",
+        retryAfterSeconds: Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 120) : 10,
+      }
+    }
     if (!response.ok) {
       // The rewrite proxy answers 5xx when the backend is down.
       return { kind: "unreachable" }
@@ -61,6 +73,8 @@ export const SENSITIVITY_ENDPOINT = "/api/v1/studio/sensitivity"
 
 export type SensitivityOutcome =
   | { kind: "ok"; data: StudioSensitivityResponse }
+  /** Rate limited (HTTP 429): the panel retries after this many seconds. */
+  | { kind: "limited"; retryAfterSeconds: number }
   | { kind: "failed" }
   | { kind: "aborted" }
 
@@ -76,6 +90,10 @@ export async function fetchSensitivity(
       signal,
       cache: "no-store",
     })
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get("retry-after"))
+      return { kind: "limited", retryAfterSeconds: Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 120) : 10 }
+    }
     if (!response.ok) return { kind: "failed" }
     return { kind: "ok", data: (await response.json()) as StudioSensitivityResponse }
   } catch (error) {

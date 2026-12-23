@@ -40,24 +40,35 @@ interface SensitivityState {
 export function useSensitivity(request: StudioAnalysisRequest | null, scenario: ScenarioKey) {
   const signature = request ? JSON.stringify({ request, scenario }) : ""
   const [state, setState] = useState<SensitivityState>({ signature: "", data: null, failed: false })
+  // Bumped to fetch again after a rate limit has passed.
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     if (!signature) return
     const controller = new AbortController()
+    let timer: number | undefined
     const { request: analysis, scenario: key } = JSON.parse(signature) as {
       request: StudioAnalysisRequest
       scenario: ScenarioKey
     }
     fetchSensitivity({ analysis, scenario: key }, controller.signal).then((outcome) => {
       if (outcome.kind === "aborted") return
+      if (outcome.kind === "limited") {
+        // Keep showing the last figures (as loading) and try again once the limit has passed.
+        timer = window.setTimeout(() => setRetry((count) => count + 1), outcome.retryAfterSeconds * 1000)
+        return
+      }
       setState((current) => ({
         signature,
         data: outcome.kind === "ok" ? outcome.data : current.data,
         failed: outcome.kind !== "ok",
       }))
     })
-    return () => controller.abort()
-  }, [signature])
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [signature, retry])
 
   return { data: state.data, loading: state.signature !== signature, failed: state.failed }
 }

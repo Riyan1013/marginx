@@ -72,7 +72,10 @@ def test_make_context_precision_and_rounding():
 
 @pytest.mark.parametrize("signal", TRAPPED)
 def test_make_context_traps_the_three_signals(signal):
-    assert make_context().traps[signal] is True
+    # Keep the context alive while reading its traps: a traps view of a freed
+    # context is invalid (Python 3.13.18 raises ValueError, gh-146011).
+    ctx = make_context()
+    assert ctx.traps[signal] is True
 
 
 def test_make_context_traps_exactly_the_three_signals():

@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from finance.analyst.routes import router as analyst_router
 from finance.legends import include_legends
 from finance.routes import router as finance_router
+from finance.safety import install_safety
 from finance.studio.routes import router as studio_router
 
 
@@ -40,6 +41,7 @@ app.include_router(finance_router)
 app.include_router(studio_router)
 app.include_router(analyst_router)
 include_legends(app)  # Market Legends, behind finance/legends/config.py
+install_safety(app)  # rate limits on Studio and the AI Analyst (finance/safety)
 
 
 @app.get("/")

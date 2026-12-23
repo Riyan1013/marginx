@@ -1,0 +1,10 @@
+# The protected-file guard (backend/tools/check_m1_guards.py) checks SHA-256
+# hashes taken from Windows checkouts, where these files have CRLF line
+# endings. Check them out with CRLF everywhere (including Linux CI) so the
+# hashes match. Git still stores them with LF.
+backend/finance/__init__.py text eol=crlf
+backend/finance/engine.py text eol=crlf
+backend/finance/routes.py text eol=crlf
+backend/finance/schemas.py text eol=crlf
+backend/tests/test_api.py text eol=crlf
+backend/tests/test_engine.py text eol=crlf
