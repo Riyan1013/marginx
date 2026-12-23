@@ -9,7 +9,7 @@ Next.js here has breaking changes: read `node_modules/next/dist/docs/` before wr
 All backend commands run from `backend/` with the venv: `.\.venv\Scripts\python.exe`.
 - Tests: `.\.venv\Scripts\python.exe -m pytest -q` (do not use bare `pytest`).
 - Guards: `.\.venv\Scripts\python.exe tools/check_m1_guards.py` (must print `OK: ...`).
-- Python 3.13.2, Pydantic 2.14.1 are pinned by version tripwire tests (I-5).
+- Python 3.14.10 (`.python-version`; Render `PYTHON_VERSION`), Pydantic 2.14.1 are pinned by version tripwire tests (I-5).
 
 ## Status
 - **M1-0 (guards): done.** Sealed manifest `backend/tools/protected_manifest.json` records six legacy file hashes, two guard file hashes and the import boundary.

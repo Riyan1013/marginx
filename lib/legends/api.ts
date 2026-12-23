@@ -77,6 +77,8 @@ export type ArtErrorCode =
   | "not_configured"
   | "rate_limited"
   | "daily_cap"
+  /** This visitor's own daily allowance (10 pictures) is used; others can still draw. */
+  | "visitor_daily_cap"
   | "timeout"
   | "unreachable"
   | "rejected"
@@ -88,7 +90,16 @@ export type ArtOutcome =
   | { kind: "error"; code: ArtErrorCode; retryAfter: number | null }
   | { kind: "aborted" }
 
-const KNOWN_CODES = new Set<ArtErrorCode>(["not_configured", "rate_limited", "daily_cap", "timeout", "unreachable", "rejected", "failed"])
+const KNOWN_CODES = new Set<ArtErrorCode>([
+  "not_configured",
+  "rate_limited",
+  "daily_cap",
+  "visitor_daily_cap",
+  "timeout",
+  "unreachable",
+  "rejected",
+  "failed",
+])
 
 export async function requestArtwork(
   input: { category: CategoryKey; description: string },
@@ -145,6 +156,12 @@ export function artProblem(
       return {
         title: "Today's artwork allowance is used up",
         detail: `MarginX draws up to 40 pictures a day on the free plan. ${hasArt ? "Your card keeps its current picture" : "Your card keeps its emblem"}, and new artwork is back tomorrow.`,
+        canRetry: false,
+      }
+    case "visitor_daily_cap":
+      return {
+        title: "You've drawn today's pictures",
+        detail: `Each visitor can draw up to 10 pictures a day. ${hasArt ? "Your card keeps its current picture" : "Your card keeps its emblem"}, and new artwork is back tomorrow.`,
         canRetry: false,
       }
     case "not_configured":
