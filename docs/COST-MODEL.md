@@ -1,7 +1,7 @@
 # MarginX — Cost Model Specification
 
-Status: **draft for review**. Calculation version described here: **`cost-model-2.0`**.
-This document is a specification only. No calculator code implements it yet.
+Status: **approved for stage 1 (hidden evaluator)**, with the corrections of revision 2.
+Calculation version described here: **`cost-model-2.0`**.
 
 ---
 
@@ -14,23 +14,19 @@ package is created". A copy of the PDF exists only as a local, git-ignored uploa
 (`.quorx/uploads/…Phase 0 Closure and M1 Start Pack.pdf`).
 
 **This document replaces the pack for the scope below.** It is the in-repository authority for the
-India → USA and UK → UK cost model. It keeps every pack decision it relies on and names each one where
-it is used, so that nothing silently diverges:
+India → USA and UK → UK cost model. It keeps these pack decisions and names each one where it is used:
 
-- Decimal arithmetic, `ROUND_HALF_UP`, unrounded intermediates, rounded lines, and totals from
-  rounded lines.
-- Break-even solved on the unrounded model, then rounded up and verified (CA-3).
-- Margin is rounded profit divided by rounded revenue (O-5).
+- Decimal arithmetic with context precision 60 and `ROUND_HALF_UP` for display.
 - `dutyPayer` is `seller` or `buyer` (scenario request B3).
 - `conversion_cost` has a `rate` parameter and a `flow` of `sale_proceeds` or `supplier_payment`
   (B4, O-13).
-- The parity method against the legacy engine is CA-2.
+- The parity method against the legacy engine (CA-2), simplified by amendment CM-1 below.
 
-Where this document needs something the pack does not allow, it is listed as an addition in
-section 3.2 and needs approval.
+It **amends** the pack's rounding policy for this model, by amendment CM-1 in section 11.
 
-Code that already implements part of the pack and is reused here: `backend/finance/calc/costlines/`
-(Cost-Line Schema 1.0, `SCHEMA_VERSION = "1.0"`).
+Code that already implements part of the pack and is reused here:
+- `backend/finance/calc/costlines/` (Cost-Line Schema 1.0);
+- `backend/finance/calc/money/` (the Decimal context and rounding helpers).
 
 The protected legacy engine (`backend/finance/engine.py` and the other files in
 `backend/tools/protected_manifest.json`) is **not** changed by this model. It stays the parity oracle
@@ -47,18 +43,20 @@ adviser before results are shown to users as correct.
 | ID | Trade lane | Variants |
 |---|---|---|
 | A | Goods made in India, sold to customers in the USA, priced in USD | **DAP**: the buyer pays import duty. **DDP**: the seller pays import duty |
-| B | Stock already in the UK, sold to UK customers, priced in GBP | UK VAT accounted for by **the seller**, or by **the marketplace** |
+| B | Stock already in the UK, sold to UK customers, priced in GBP | UK VAT accounted for by **the seller**, or by **the marketplace**. Home currency GBP by default, or another currency with its own rate and FX fee (example 10) |
 
 **Out of scope for `cost-model-2.0`:**
 - other lanes;
-- reference-data lookups of duty or tax rates (all rates are typed by the user);
+- reference-data lookups of duty, tax or exchange rates (every rate is typed by the user);
+- import VAT lines (section 7.4);
 - US state sales tax amounts;
 - US merchandise processing and harbour fees;
 - low-value import exemptions;
 - Indian export incentives and GST refunds;
 - UK VAT registration thresholds;
 - income tax;
-- multi-currency payouts beyond one conversion;
+- duty that depends on the selling price (section 7.1, T-A4);
+- a separate rate for the payout and for costs;
 - storage fees;
 - chargebacks.
 
@@ -73,14 +71,15 @@ Each of these is either not counted or must be entered as an "other" cost.
 | `x` | Price the customer pays per unit, **as typed**. Under scope A it excludes tax. Under scope B it includes VAT |
 | `t` | Tax rate included in `x` (scope B: 0.20). Zero when the price excludes tax |
 | `x_net` | Price without tax: `x / (1 + t)` |
-| `rate` | Typed exchange rate, quoted as today (`source_per_target`: units of cost currency per one unit of selling currency, e.g. 84 INR per USD; or `target_per_source`) |
+| Other currency | The one currency besides the selling currency: the cost currency in scope A (INR), or the home currency in scope B when it is not GBP |
+| `rate` | Typed exchange rate between the selling currency and the other currency, quoted as today: `source_per_target` (units of the other currency per one unit of the selling currency, e.g. 84 INR per USD) or `target_per_source` |
 | `f` | Sum of percentage marketplace and payment fees, as fractions |
 | `k` | Fee base factor: 1 when fees are charged on the price with tax (default), `1/(1+t)` when charged on the price without tax |
 | `φ` | FX fee on the converted payout, as a fraction. Zero when the payout is not converted, or when the rate includes the provider's margin |
-| `F` | Fixed costs per unit in the selling currency: converted costs, fixed duty, and flat per-order fees divided by units per order (flat fees enter `F` as `(1 − φ) × fee / units`, because they also reduce the payout the FX fee is charged on; section 10.1) |
+| `F` | Fixed costs per unit in the selling currency (section 10.1) |
 | `ρ` | Return rate, as a fraction of orders |
 | Selling currency | The currency of `x`; every result is stated in it |
-| Home currency | The seller's settlement currency (INR in scope A, GBP in scope B) |
+| Home currency | The seller's settlement currency. Scope A: INR. Scope B: GBP, or the currency chosen under More costs |
 | Profit if kept | Per-unit profit when the customer keeps the item |
 | Expected profit | Profit after expected returns; this is the headline profit |
 
@@ -92,15 +91,10 @@ All rates in rules are fractions, as the pack requires: 12% is stored as `0.12`.
 
 ### 3.1 Reuse of Cost-Line Schema 1.0
 
-Every cost is a `CostLine` exactly as defined in `backend/finance/calc/costlines/models.py`. That
-includes `line_type`, `category`, `owner_engine`, `payer`, `price_dependency`, `allocation`,
-`original` and `converted` amounts, `rounding`, `fx`, `calculation`, `rule_ref`, `origin`, `status`
-and `provenance`.
-
-The following are reused unchanged:
+Every cost maps to Cost-Line Schema 1.0 (`backend/finance/calc/costlines/`):
 - the existing categories and their owners (`CATEGORY_OWNER`);
 - the payer values (`seller`, `buyer`, `third_party`);
-- the allocation bases (`per_unit`, `per_order`, `per_shipment`);
+- the allocation bases (`per_unit`, `per_order`, `per_shipment`, with `units_in_basis`);
 - the rule types:
   - `percentage_of_base` for fees, duty, VAT and percentage advertising;
   - `flat_amount` for typed costs;
@@ -111,21 +105,23 @@ The following are reused unchanged:
 A cost whose payer is `buyer` is listed for transparency but never reduces seller profit. This matches
 pack golden G: "dutyPayer buyer → duty line with payer buyer".
 
-### 3.2 Additions needed (schema 1.0 → 1.1, additive only)
+### 3.2 Additions (approved as decision O-5, revision 2)
 
-| # | Addition | Where | Why |
-|---|---|---|---|
-| A-1 | Category **`advertising`**: owner `scenario_inputs`, line type expense | `CATEGORY_OWNER`, `CATEGORY_LINE_TYPE` | Advertising per unit, or as a percentage of the price |
-| A-2 | Category **`returns`**: owner `scenario_inputs`, line type expense | same | The expected-returns line of section 8 |
-| A-3 | `priceTaxTreatment` value **`tax_inclusive`**, plus a new request field **`priceTaxRate`** | Scenario request (B3) | The pack allows only `tax_exclusive`; UK prices include VAT |
-| A-4 | Request field **`taxAccountedBy`**: `seller` \| `marketplace` | Scenario request | Scope B variants |
-| A-5 | Fx field **`includes_provider_margin`** (boolean, default false) | `Fx` model | Decides whether an FX fee line may exist (section 6.3) |
-| A-6 | `base_ref` values **`price_with_tax`**, **`price_without_tax`**, **`payout`**, **`customs_value`** | Rule catalogue | Names the calculation bases used in section 4 |
-| A-7 | Request fields **`returnRate`**, **`refundShare`**, **`feeRefundShare`**, **`returnShipping`**, **`recoveredValue`** | Scenario request | Section 8 |
-| A-8 | Run-result fields **`calculationVersion`**, **`rateSource`**, **`rateDate`**, **`profitIfKept`**, **`expectedProfit`**, **`marginWithTax`**, **`lowestPriceNoLoss`** | Run result (L) | Sections 9, 10 and 12 |
-| A-9 | Warning codes **`FX_FEE_DOUBLE_COUNTED`**, **`TAX_DOUBLE_COUNTED`**, **`RETURNS_IMPROVE_PROFIT`** | Error registry (J2) | Sections 6.3, 7.4 and 8 |
+| # | Addition | Why |
+|---|---|---|
+| A-1 | Category **`advertising`**: owner `scenario_inputs`, line type expense | Advertising per unit, or as a percentage of the price |
+| A-2 | Category **`returns`**: owner `scenario_inputs`, line type expense | The expected-returns line of section 8 |
+| A-3 | `priceTaxTreatment` value **`tax_inclusive`**, plus a request field **`priceTaxRate`** | The pack allows only `tax_exclusive`; UK prices include VAT |
+| A-4 | Request field **`taxAccountedBy`**: `seller` \| `marketplace` | Scope B variants |
+| A-5 | Fx field **`includes_provider_margin`** (boolean, default false) | Decides whether an FX fee line may exist (section 6.3) |
+| A-6 | `base_ref` values **`price_with_tax`**, **`price_without_tax`**, **`payout`**, **`customs_value`** | Names the calculation bases of section 4 |
+| A-7 | Request fields **`returnRate`**, **`refundShare`**, **`feeRefundShare`**, **`returnShipping`**, **`recoveredValue`** | Section 8 |
+| A-8 | Run-result fields **`calculationVersion`**, **`rateSource`**, **`rateEnteredOn`**, **`profitIfKept`**, **`expectedProfit`**, **`marginWithTax`**, **`breakEvenPrice`** (rounded up), **`breakEvenPriceExact`**, **`roundedForDisplay`** | Sections 9 to 12 |
+| A-9 | Warning codes **`FX_FEE_DOUBLE_COUNTED`** (an error), **`RETURNS_IMPROVE_PROFIT`** and **`RATE_ENTERED_OVER_5_DAYS_AGO`** | Sections 6.2, 6.3 and 8 |
 
-**Nothing else changes.** `units_in_basis` on `Allocation` already covers multi-unit order fees.
+Stage 1 keeps the additions A-1 and A-2 in the evaluator package (`costmodel`) as an extension of the
+schema-1.0 category table, so the approved `costlines` code and its tests stay unchanged. They move
+into `costlines` (schema 1.1) when full cost-line records are emitted at M2.
 
 ---
 
@@ -135,36 +131,34 @@ Each cost has a rule, a calculation base, a currency, a condition, and a payer.
 
 | Cost (category) | Rule | Base | Currency | Condition | Who pays |
 |---|---|---|---|---|---|
-| Product cost (`product_cost`) | `flat_amount`, per unit | — | As typed (INR in A, GBP in B) | Always | Seller |
-| Packaging (`packaging`) | `flat_amount`, per unit or per order | — | As typed | Optional | Seller |
-| Other costs (`other`) | `flat_amount` | — | As typed | Optional | Seller |
-| Freight to the customer or warehouse (`freight`) | `flat_amount`, per unit or per shipment | — | As typed (INR in example 1) | Scope A | Seller |
-| Insurance (`insurance`) | `flat_amount` or `percentage_of_base` on the customs value | `customs_value` | Selling | Optional | Seller |
-| Customs brokerage (`brokerage`) | `flat_amount`, per shipment | — | Selling | DDP | Seller |
-| Import duty (`customs_duty`) | `percentage_of_base`, rate typed | `customs_value` (typed, fixed by default) | Selling | Scope A | `dutyPayer`: buyer under **DAP** (listed, not counted), seller under **DDP** **[Needs professional check]** |
-| Import VAT (`import_tax`) | `percentage_of_base` | Customs value plus duty | Selling | Only lanes that import into a VAT country. **Not created in A** (the USA has no import VAT) or **B** (stock is already in the UK) | Seller, with a credit when reclaimable (section 7.4) **[Needs professional check]** |
+| Product cost (`product_cost`) | `flat_amount`, per unit | — | Selling or other currency | Always | Seller |
+| Packaging (`packaging`) | `flat_amount`, per unit or per order | — | Selling or other | Optional | Seller |
+| Other costs (`other`) | `flat_amount` | — | Selling or other | Optional. The form hint says not to enter VAT here (section 7.4) | Seller |
+| Freight (`freight`) | `flat_amount`, per unit or per shipment | — | Selling or other (INR in example 1) | Optional | Seller |
+| Insurance (`insurance`) | `flat_amount`, or `percentage_of_base` on the typed customs value | `customs_value` | Selling | Optional. The percentage form needs a typed customs value | Seller |
+| Customs brokerage (`brokerage`) | `flat_amount`, per shipment | — | Selling | Optional (usually DDP) | Seller |
+| Import duty (`customs_duty`) | `percentage_of_base`, rate typed | `customs_value`, **typed**, a fixed amount | Selling | Scope A | `dutyPayer`: buyer under **DAP** (listed, not counted), seller under **DDP** **[Needs professional check]** |
 | Sales tax or VAT in the price (`sales_tax`) | `percentage_of_base`: `x − x/(1+t)` | `price_with_tax` | Selling | B: `t` = 0.20. A: US sales tax is outside the price | Buyer; accounted for by the party in `taxAccountedBy` **[Needs professional check]** |
 | Marketplace fee (`marketplace_fee`) | `percentage_of_base`, plus an optional `flat_amount` per order | `price_with_tax` (default) or `price_without_tax` | Selling | Always | Seller |
 | Payment fee (`payment_fee`) | `percentage_of_base`, plus an optional flat amount per order | Same as the marketplace fee | Selling | When not included in the marketplace fee | Seller |
-| Fulfilment (`fulfilment`) | `flat_amount`, per unit | — | Selling | Scope B (and A if used) | Seller |
-| FX fee (`fx_cost`) | `conversion_cost`, `flow = sale_proceeds`, `rate = φ` | `payout` | Selling | Payout currency differs from the home currency **and** `includes_provider_margin` is false | Seller |
+| Fulfilment (`fulfilment`) | `flat_amount`, per unit | — | Selling | Optional | Seller |
+| FX fee (`fx_cost`) | `conversion_cost`, `flow = sale_proceeds`, `rate = φ` | `payout` | Selling | Home currency differs from the selling currency **and** `includes_provider_margin` is false | Seller |
 | Advertising (`advertising`, A-1) | `flat_amount` per unit, or `percentage_of_base` | `price_without_tax` | Selling | Optional | Seller |
 | Expected returns (`returns`, A-2) | `ρ × (profit if kept − result of a returned order)` | Section 8 | Selling | `ρ > 0` | Seller |
 
 Per-order and per-shipment amounts are divided by `units_in_basis`, the units per order or shipment,
 to give a per-unit line.
 
+**Duty and insurance in 2.0 do not depend on the selling price.** The customs value is always typed,
+so duty and insurance on it are fixed amounts. This keeps sections 8 and 10 exact (section 7.1,
+T-A4).
+
 ---
 
 ## 5. Calculation order
 
-The evaluator runs these steps in this order (`composite_sequence`). Each step reads only the
-**unrounded** values of earlier steps (pack policy). In particular:
-- the FX fee is `φ` times the unrounded payout;
-- the returns line uses the unrounded profit if kept and the unrounded returned result.
-
-Every line is then rounded to the selling currency's minor unit with `ROUND_HALF_UP`, and totals and
-profit come from the rounded lines.
+The evaluator runs these steps in this order (`composite_sequence`), entirely on **unrounded Decimal
+values** (amendment CM-1). Nothing is rounded until display.
 
 1. **Convert costs to the selling currency.**
    - `source_per_target`: `amount / rate`.
@@ -172,60 +166,64 @@ profit come from the rounded lines.
    - The conversion is the same as today's Studio (`service.py` `_to_target`).
 2. **Remove tax included in the price.**
    - `x_net = x / (1 + t)`.
-   - The `sales_tax` line is `x − x_net`, rounded.
-   - The rounded price without tax is `x` minus the rounded tax line, so the two lines always add up
-     to `x`.
+   - The `sales_tax` line is `x − x_net`.
    - Under scope A, `t = 0`.
 3. **Duty.** `customs_duty = duty rate × customs value`. It counts towards seller profit only when
    `dutyPayer = seller` (DDP).
-4. **Marketplace and payment fees.** Percentage fees are `f × base`, where the base is `x` (default)
-   or `x_net`. Flat per-order fees are separate lines, each divided by the units per order. In this
-   document `fees` means both together: the percentage fees and the flat per-order fees.
+4. **Marketplace and payment fees.**
+   - Percentage fees are `f × base`, where the base is `x` (default) or `x_net`.
+   - Flat per-order fees are separate lines, each divided by the units per order.
+   - In this document `fees` means both together.
 5. **Payout**, which is what the marketplace pays the seller per unit:
    - `taxAccountedBy = seller` (or no tax): `payout = x − fees`. The seller then remits the tax
      itself.
    - `taxAccountedBy = marketplace`: `payout = x − sales_tax − fees`.
    - Duty, freight, product cost and other costs are paid by the seller outside the payout.
 6. **FX fee on the converted payout.**
-   - The payout is converted into the home currency, and the provider charges `φ` of the converted
-     amount.
-   - Restated in the selling currency at the same rate, the line is `φ × payout`.
+   - When the home currency differs from the selling currency, the payout is converted, and the
+     provider charges `φ` of the converted amount.
+   - Restated in the selling currency at the same rate, the line is `φ × max(0, payout)`. A payout
+     below zero is not converted, so it carries no FX fee.
    - No line is created if `includes_provider_margin` is true (section 6.3).
 7. **Profit if kept:**
-   `profit_if_kept = x_net − fees − fx_fee − (converted costs + seller duty + other selling-currency
-   costs)`.
+   `profit_if_kept = x_net − fees − fx_fee − (converted costs + seller duty + other seller costs)`.
    The tax line is never a seller cost: removing it in step 2 is its whole effect.
 8. **Expected returns, last:**
    `expected_profit = (1 − ρ) × profit_if_kept + ρ × returned_result = profit_if_kept − returns_line`.
 
-Steps 1 to 7 with no new costs reproduce today's engine exactly (example 5).
+With no new costs, these steps give today's engine results (example 5).
 
 ---
 
 ## 6. Exchange rates
 
 ### 6.1 Quote and conversion
-The rate keeps today's two quotes and today's conversion. One typed rate converts both the
-source-currency costs and the payout. A separate payout rate is open decision O-3.
+- The rate keeps today's two quotes and today's conversion.
+- One typed rate converts both the costs in the other currency and the payout (when it is converted).
+- A separate payout rate is **not in 2.0** (decision O-3).
 
-### 6.2 Rate source and rate date
-Every result and every saved analysis carries these fields:
-- `rateSource`: `typed`, or a provider identifier;
-- `rateDate`: the date the rate was observed (ISO date). For a typed rate, this is the date the user
-  confirms, and today by default;
+### 6.2 Rate source and date
+Every result and every saved analysis carries:
+- `rateSource`: `typed` in 2.0;
+- `rateEnteredOn`: the date the user entered or confirmed the rate. The result labels it
+  **"Rate entered on {date}"**, never as a market observation date;
 - `includes_provider_margin`.
 
-The pack's freshness policy applies unchanged: an observation older than 48 hours is `stale`, and the
-result shows `FX_STALE`.
+**Old typed rates.** If the run date is **more than 5 days** after `rateEnteredOn`, the result shows
+warning `RATE_ENTERED_OVER_5_DAYS_AGO`: "This rate was entered more than 5 days ago. Check it is still
+current." Five days is used so that a weekend does not trigger it.
+
+This amends the pack's 48-hour freshness rule, which is for market observations, for typed rates
+(amendment CM-2).
 
 ### 6.3 FX fee, and no double counting
-- The FX fee exists only when the payout must be converted.
+- The FX fee exists only when the payout must be converted into a different home currency.
 - If the typed rate is the provider's all-in rate (`includes_provider_margin = true`), the FX fee line
-  is **not created**. Entering an FX fee as well is rejected with `FX_FEE_DOUBLE_COUNTED`.
-- With a mid-market rate and a 2% fee, or the all-in rate (mid × 0.98) and no fee, the
+  is **not created**. Entering an FX fee as well is rejected with **`FX_FEE_DOUBLE_COUNTED`**.
+- With a mid-market rate and a 2% fee, or with the all-in rate (mid × 0.98) and no fee, the
   **home-currency profit is identical**. Only the selling-currency restatement differs, because a
   different rate is used to restate it (example 8). The result therefore also shows the profit in the
-  home currency whenever the rate includes the provider margin.
+  home currency whenever the payout is converted.
 
 ---
 
@@ -243,9 +241,18 @@ item in this section.
 - T-A3: **DDP.** The seller pays duty of `duty rate × customs value`, where both are typed. The duty
   is paid in USD and is not part of the payout, so no FX fee applies to it.
   **[Needs professional check]**
-- T-A4: The customs value is typed, and the duty is then a fixed cost. An optional mode, "customs
-  value = price without tax", makes duty proportional to the price (section 10.1). Which valuation US
-  customs accepts is a professional question. **[Needs professional check]**
+- T-A4: **The customs value is typed only (decision O-2).** "Customs value = price without tax" is
+  removed from 2.0.
+  - **Why:** with that option, duty depends on the price, and duty is also spent on a returned order.
+    The break-even of section 10.1 must then subtract `duty rate × customs share / (1+t)` from `aR`
+    as well as from `a`. Revision 1 subtracted it from `a` only, so break-even was wrong whenever the
+    option was combined with returns.
+  - **Record for when the option returns:** add the term to both `a` and `aR`. Insurance charged as a
+    percentage of such a customs value needs the same two terms.
+  - **In 2.0, insurance as a percentage of the customs value has no such problem.** The customs value
+    is typed, so the insurance is a fixed amount. It counts in `F` and, as an outbound cost already
+    spent, in `CR`.
+  - Which valuation US customs accepts is a professional question. **[Needs professional check]**
 - T-A5: There is no import VAT in the USA. Low-value exemptions, merchandise processing fees and
   harbour fees are not modelled; enter them as "other" if needed. **[Needs professional check]**
 - T-A6: Indian GST on exports, export refunds and incentives are not modelled. The product cost is
@@ -269,25 +276,21 @@ item in this section.
   is typed without reclaimable import VAT. **[Needs professional check]**
 - T-B7: VAT on a refunded sale is assumed to be refunded or adjusted in full, so a fully refunded
   order carries no VAT. **[Needs professional check]**
+- T-B8: When the home currency is not GBP, converting the payout does not change the VAT treatment.
+  **[Needs professional check]**
 
 ### 7.3 Margin and tax
-- Margin is calculated on the price **without tax**: `expected profit / x_net` (O-5: rounded profit
-  divided by rounded revenue, where revenue is `x_net`).
+- Margin is calculated on the price **without tax**: unrounded expected profit ÷ `x_net`
+  (amendment CM-1).
 - The margin on the price **with tax**, `expected profit / x`, is shown separately with that label.
 - Under scope A the two are equal.
 
-### 7.4 Import VAT and sales VAT are never counted twice
-Validation rules:
-
-1. Tax included in the price is removed once, in step 2. It is never also a cost line that reduces
-   profit.
-2. An `import_tax` line paid by the seller, in a run where the seller accounts for the sales VAT and
-   is VAT-registered, must have a `credit` line of the same amount offsetting it. The credit is the
-   reclaim, under pack rule O-2.
-3. If the product cost is marked as including import VAT **and** an `import_tax` line exists, the run
-   is rejected with `TAX_DOUBLE_COUNTED`.
-4. The same rejection applies to a `sales_tax` line with payer `seller` while the price is
-   `tax_exclusive`, when the user has also entered that tax as an "other" cost.
+### 7.4 VAT is never counted twice
+- Tax included in the price is removed once, in step 2. It is never also a cost line that reduces
+  profit.
+- **2.0 creates no import VAT (`import_tax`) lines**, and has no `TAX_DOUBLE_COUNTED` check.
+- The "Other costs" field carries the hint: **"Do not enter VAT here. VAT included in the price is
+  removed automatically."**
 
 ---
 
@@ -310,95 +313,115 @@ returned_result = (1 − refundShare) × x_net
                 − (1 − feeRefundShare) × percentage fees
                 − flat per-order fees per unit
                 − φ × max(0, returned_payout)
-                − outbound costs already spent (freight, fulfilment, seller duty, per-unit advertising)
+                − outbound costs already spent
                 − percentage advertising (rate × x_net; already spent on the sale)
                 − product_cost
                 + recoveredValue
                 − returnShipping
 ```
 
-- `refundShare` (default 1) is the share of the price refunded. Tax is refunded in the same
-  proportion (T-B7).
-- `feeRefundShare` (default 1) is the share of percentage fees the marketplace returns. A
-  marketplace that keeps a refund administration fee is entered as a lower share.
-- `recoveredValue` (default 0, in the selling currency) is what the returned stock is worth again. It
-  must not exceed the converted product cost.
+**Outbound costs already spent** are every per-unit seller cost except the product cost and the flat
+per-order fees:
+- freight, insurance, brokerage, packaging and other costs;
+- fulfilment;
+- duty paid by the seller;
+- per-unit advertising.
+
+Return inputs and their defaults:
+- `refundShare` (default 1, full refund) is the share of the price refunded. Tax is refunded in the
+  same proportion (T-B7).
+- `feeRefundShare` (default 1, all percentage fees returned) is the share of percentage fees the
+  marketplace returns. A marketplace that keeps a refund administration fee is entered as a lower
+  share.
+- `returnShipping` (default 0) is the seller's cost of the return, in the selling currency.
+- `recoveredValue` (default 0, stock not resold) is what the returned stock is worth again, in the
+  selling currency. It must not exceed the converted product cost.
+
+Rules:
 - Duty is not assumed refundable. **[Needs professional check]**
-- If `returns_line` comes out negative, the run keeps the value and shows `RETURNS_IMPROVE_PROFIT`.
-  Whether such a line should be a credit is open decision O-4.
+- If `returns_line` comes out negative, the run **keeps the value and shows `RETURNS_IMPROVE_PROFIT`**
+  (decision O-4).
 - Expected returns are always applied last, after profit if kept.
 - `returned_result` is linear in `x` while `returned_payout ≥ 0`. With a full refund and full fee
   refund the returned payout is zero or negative, so no FX fee applies.
-- Where the returned payout changes sign within the price range searched, the break-even solver is
-  piecewise, as the pack already allows (piecewise break-even, CA-3 and CA-9).
+- Where the returned payout changes sign at some price, the break-even solver handles the two linear
+  pieces separately (section 10.1).
 
 ---
 
 ## 9. Results on every run
 
-| Result | Definition |
-|---|---|
-| Profit if kept | Step 7, from rounded lines |
-| **Expected profit** (headline) | Step 8, from rounded lines |
-| **Margin** | Rounded expected profit ÷ rounded `x_net`, to two decimals (O-5) |
-| Margin on price with tax | Rounded expected profit ÷ `x`, labelled separately |
-| Payout per unit | Step 5 |
-| Profit in home currency | Shown when the payout is converted: the **unrounded** expected profit restated at the typed rate (`× rate` for `source_per_target`, `÷ rate` for `target_per_source`), then rounded to the home currency's minor unit. Example 8: 59.428571 × 82.32 = 4,892.16 INR, not 59.43 × 82.32 |
-| Break-even price, rounded-up break-even (CA-3), break-even exchange rate | Section 10 |
-| `calculationVersion`, `rateSource`, `rateDate`, `includes_provider_margin` | Section 12 |
+All results are computed unrounded (CM-1). The display column shows how each is rounded.
+
+| Result | Definition | Display |
+|---|---|---|
+| Profit if kept | Step 7 | Half-up to the minor unit |
+| **Expected profit** (headline) | Step 8 | Half-up to the minor unit |
+| **Margin** | Expected profit ÷ `x_net` × 100 | Half-up to 2 decimals |
+| Margin on price with tax | Expected profit ÷ `x` × 100 | Half-up to 2 decimals, labelled separately |
+| Payout per unit | Step 5 | Half-up |
+| Profit in home currency | When the payout is converted: expected profit restated at the typed rate (`× rate` for `source_per_target`, `÷ rate` for `target_per_source`) | Half-up to the home minor unit |
+| **Break-even price** | `x*` rounded **up** to the next cent (section 10.1) | As computed |
+| Break-even price, exact | `x*` | Kept in the result data, 10 decimals |
+| Break-even exchange rate | Section 10.2 | 4 decimals |
+| Lines | Each line in section 4 | Half-up to the minor unit |
+| `roundedForDisplay` | True when the displayed lines do not add up exactly to the displayed profit | The result shows **"Figures rounded for display"** |
+| `calculationVersion`, `rateSource`, `rateEnteredOn`, `includes_provider_margin` | Sections 6.2 and 12 | As stored |
 
 ---
 
 ## 10. Break-even
 
 ### 10.1 Break-even price
-Every new cost is linear in `x` (fixed, or proportional to `x`, `x_net` or the payout), so expected
-profit is `E(x) = A·x − B`.
+Every cost in 2.0 is fixed or proportional to `x`, `x_net` or the payout, so expected profit is
+piecewise linear: `E(x) = A·x − B`.
 
-Profit if kept is `a·x − F`, where `F` counts each flat per-order fee as `(1 − φ) × fee / units`
-(it reduces the payout, so it also reduces the FX fee), and:
-- payout fraction `p = 1 − f·k` when the seller accounts for tax, or `1/(1+t) − f·k` when the
+**Profit if kept** is `a·x − F`, where:
+- `p = 1 − f·k` when the seller accounts for tax (or there is no tax), or `1/(1+t) − f·k` when the
   marketplace does;
-- `a = 1/(1+t) − f·k − φ·p`;
-- if the customs value follows the price (T-A4 option), subtract `duty rate/(1+t)` from `a`;
-- percentage advertising subtracts its rate `/(1+t)` from `a`.
+- `a = 1/(1+t) − f·k − φ·p − (percentage advertising)/(1+t)`;
+- `F` = converted fixed costs + seller duty + insurance + per-unit advertising + flat per-order fees
+  per unit × `(1 − φ)`. A flat fee reduces the payout, so it also reduces the FX fee.
 
-The returned result is `aR·x − CR`, where:
-- `pR = (1 − refundShare)·q − (1 − feeRefundShare)·f·k`, where `q = 1` when the seller accounts for
-  tax and `1/(1+t)` when the marketplace does;
+**The returned result** is `aR·x − CR`, where:
+- `q = 1` when the seller accounts for tax (or there is no tax), `1/(1+t)` when the marketplace does;
+- `pR = (1 − refundShare)·q − (1 − feeRefundShare)·f·k`;
 - `aR = (1 − refundShare)/(1+t) − (1 − feeRefundShare)·f·k − φ·pR − (percentage advertising)/(1+t)`;
-- `CR = flat per-order fees per unit × (1 − φ) + outbound + product − recovered + return shipping`.
+- `CR` = flat per-order fees per unit × `(1 − φ)` + outbound costs already spent + product −
+  recovered + return shipping.
 
-These hold while `returned_payout ≥ 0`. Otherwise drop the `φ` terms from `aR` and `CR` (the FX fee is
-zero), and the solver is piecewise (section 8).
+These hold while `returned_payout ≥ 0`. Where it is negative, the `φ` terms are dropped from `aR` and
+`CR`, because the FX fee is zero. The same applies to `a` and `F` where the payout of a kept order is
+negative (a price so low that flat fees exceed the payout).
+
+**How the evaluator solves it.** `E(x)` is continuous and linear between the prices where either
+payout changes sign. The evaluator finds those prices, evaluates `E` exactly at the ends of each
+piece, and solves the linear piece where `E` first reaches zero. This gives the same `x*` as the
+formulas above, without a second copy of the cost rules.
 
 ```
-A = (1 − ρ)·a + ρ·aR          B = (1 − ρ)·F + ρ·CR          x* = B / A      (exists when A > 0)
+A = (1 − ρ)·a + ρ·aR          B = (1 − ρ)·F + ρ·CR          x* = B / A
 ```
 
-If `A ≤ 0`, no price breaks even, and the run says so (as today, when fees are 100% or more).
-`x*` is the price the customer pays: with tax under scope B, without tax under scope A.
+The solver takes each linear piece in turn and keeps the solution that lies inside its piece.
+- **No break-even** exists when `A ≤ 0` in every piece: no price covers the costs, and the run says
+  so, as today when fees are 100% or more.
+- If `B ≤ 0`, the costs are already covered at any positive price, and the break-even price is
+  `0.00`. This is the pack's rule for exactly zero fixed costs.
+- `x*` is the price the customer pays: with tax under scope B, without tax under scope A.
 
-The result shows two numbers:
-- **Break-even price**: `x*`, computed on the unrounded model and shown to two decimals. This is
-  today's Studio behaviour: example 5 shows 28.03, as the Studio does now.
-- **Rounded-up break-even (CA-3)**, the pack's headline: `x*` rounded **up** to the next price
-  increment, then checked through the rounded pipeline (adding one increment when needed, at most 10
-  times, else `BREAK_EVEN_UNVERIFIED`).
-  - This is a price that is verified not to lose money.
-  - It is **not** always the lowest such price: rounding the lines can make the cent below also
-    give 0.00 (examples 2 and 5).
+**One break-even price is shown** (decision O-1): `x*` rounded **up** to the next cent, as
+`breakEvenPrice`. The exact `x*` is kept in the result data as `breakEvenPriceExact`.
 
-These differ only when `x*` is not a whole number of cents. Open decision O-1 asks which of the two is
-the headline.
+Profit is computed unrounded (CM-1) and `A > 0`, so profit at the rounded-up price is never negative.
+The pack's verification loop (CA-3) is therefore not needed.
 
 ### 10.2 Break-even exchange rate
-Only costs in the source currency depend on the rate. Let:
-- `S` = expected source-currency costs per unit (product and freight in INR are spent in both the
-  kept and the returned case);
-- `D` = the **unrounded** expected profit plus `S/rate`. Equivalently, `D` is every term that does
-  not depend on the rate, computed on the unrounded model. Using the rounded profit would move `r*`
-  away from today's engine (example 5 would give 60.8837 instead of 60.8865).
+Only costs in the other currency depend on the rate. Let:
+- `S` = expected other-currency costs per unit. Product and freight in INR are spent in both the kept
+  and the returned case, so `S` is the same in both.
+- `D` = expected profit plus `S/rate` (for `source_per_target`), or plus `S × rate` (for
+  `target_per_source`). `D` is every term that does not depend on the rate.
 
 ```
 source_per_target:  r* = S / D          target_per_source:  r* = D / S
@@ -406,27 +429,37 @@ source_per_target:  r* = S / D          target_per_source:  r* = D / S
 
 These are today's formulas (`service.py` `_break_even_fx`), extended with the new selling-currency
 costs inside `D`. The same rules carry over:
-- it is not applicable when `S = 0`;
+- it is not applicable when `S = 0`, for example in scope B, including example 10;
 - it is unreachable when `D ≤ 0`;
 - the cushion is the adverse move as a percentage of the current rate, negative when the run already
   loses money.
 
-The FX fee depends on the payout, not on the rate, so it stays inside `D`. With an all-in rate, `r*`
-is itself an all-in rate (example 8).
+The FX fee is a share of the payout, not of the rate, so it stays inside `D`. With an all-in rate,
+`r*` is itself an all-in rate (example 8).
 
 ---
 
-## 11. Precision and rounding
+## 11. Precision and rounding (amendment CM-1 to the pack)
 
-The pack policy applies unchanged:
-- `Decimal`, context precision 60, `ROUND_HALF_UP`, traps on;
-- unrounded intermediates;
-- each line rounded to the selling currency's minor unit;
-- totals and profit from rounded lines;
-- exact break-even values stored to 10 decimals, inverted rates to 16.
+**CM-1 replaces, for this model, the pack's rules that lines are rounded and totals come from rounded
+lines, its margin rule O-5, and the verification loop of CA-3.**
 
-Worked examples show the line amounts to two decimals, and four decimals where an unrounded value
-matters.
+- All calculation uses unrounded `Decimal` values: lines, payout, FX fee, profit if kept, returned
+  result, returns line, expected profit, margin, break-even price and break-even rate. The context is
+  the pack's: precision 60, traps on.
+- Rounding happens **only for display**:
+  - money half-up to the currency's minor unit;
+  - margins half-up to 2 decimals;
+  - break-even price rounded up to the next cent;
+  - break-even rate to 4 decimals.
+- If the displayed lines do not add up exactly to the displayed profit, the result sets
+  `roundedForDisplay` and shows **"Figures rounded for display"**.
+- Exact break-even values are stored to 10 decimals in the result data.
+- CA-2 parity becomes direct: the unrounded results are compared with the legacy engine at relative
+  tolerance 1e-12 (section 15.2). There is no separate shadow aggregate.
+
+**CM-2** (section 6.2): a typed rate is labelled "entered on", and warns after 5 days instead of
+48 hours.
 
 ---
 
@@ -435,11 +468,11 @@ matters.
 - Every run result carries `calculationVersion`:
   - `legacy-1.0` for today's engine path;
   - `cost-model-2.0` for this model.
-- Every saved analysis records the same version, together with `rateSource`, `rateDate` and
+- Every saved analysis records the same version, together with `rateSource`, `rateEnteredOn` and
   `includes_provider_margin`. This becomes saved-analysis store format 2.
 - **Old analyses never change silently.**
   - Store format 1 records load as `calculationVersion = legacy-1.0`, `rateSource = typed`, and
-    `rateDate = not recorded`.
+    `rateEnteredOn = not recorded`.
   - They keep using the legacy path for as long as they are opened.
   - Moving one to `cost-model-2.0` is an explicit user action, "Recalculate with cost model 2.0". It
     shows the old and new results side by side before anything is saved. Saving creates format-2
@@ -463,22 +496,24 @@ matters.
 | 6 | Freight or fulfilment per unit | Freight (currency selectable) | Fulfilment, GBP |
 | 7 | Marketplace fee % | ✓ | ✓ |
 | 8 | Payment fee % | ✓ | ✓ |
-| 9 | Exchange rate, plus "rate includes provider margin" | ✓ | — |
-| 10 | FX fee % of payout | ✓ (hidden when 9 includes the margin) | — |
+| 9 | Exchange rate, plus "rate includes provider margin" and "Rate entered on" | ✓ | Under More costs |
+| 10 | FX fee % of payout | ✓ (hidden when 9 includes the margin) | Under More costs |
 | 11 | Return rate % | ✓ | ✓ |
 | + | Customs value and duty rate | DDP only (2 fields) | — |
 
 Scope A with DDP shows 12 fields. Scope B shows 9.
 
+**When a return rate is entered**, the default return assumptions appear beside it: "Assumes a full
+refund, fees returned, no return shipping cost, and stock not resold. Change under More costs."
+
 ### 13.2 More costs (collapsed)
-- Other costs and packaging.
+- Other costs (with the VAT hint of section 7.4) and packaging.
 - Insurance and brokerage.
 - Per-order fee and units per order.
 - Advertising, per unit or %.
 - Return details: refund share, fee refund share, return shipping, recovered value.
 - Fee base (price with or without tax).
-- Customs value mode.
-- Rate source and rate date.
+- Scope B: home currency, exchange rate and FX fee % (example 10).
 - "Fees include VAT", for unregistered sellers.
 
 Today's seven Studio fields map one to one onto this form: shipping goes to freight in the selling
@@ -489,7 +524,10 @@ form without losing anything.
 
 ## 14. Worked examples
 
-All amounts are per unit. Lines are rounded half-up to the minor unit.
+- All amounts are per unit.
+- Results are computed unrounded and displayed rounded (CM-1).
+- Unrounded values are shown to 4 to 6 decimals where they matter.
+- The break-even price shown is `x*` rounded up to the next cent.
 
 ### Example 1: India → USA, DAP
 
@@ -514,15 +552,12 @@ Inputs:
 | 8 | Returns | ρ = 0 | 0.00 |
 | | **Expected profit** | | **58.24** |
 | | Margin | 58.24 / 100 | 58.24% |
-| | Home currency | 88 × 84 = 7,392 INR; −2% = 7,244.16 INR; − 2,352 INR | 4,892.16 INR |
+| | Home currency | 58.24 × 84 | 4,892.16 INR |
 
-Break-even price: `a = 1 − 0.12 − 0.02 × 0.88 = 0.8624` and `F = 28`, so
-`x* = 28 / 0.8624 = 32.4675`.
-- **Break-even price: 32.47 USD.**
-- Rounded-up break-even (CA-3): 32.47.
-
-Break-even exchange rate: `S = 2,352 INR` and `D = 58.24 + 28 = 86.24`, so
-`r* = 2352 / 86.24 = 27.2727` INR per USD. The cushion is 67.53%.
+- Break-even price: `a = 1 − 0.12 − 0.02 × 0.88 = 0.8624` and `F = 28`, so
+  `x* = 28 / 0.8624 = 32.467532…`. **Break-even price: 32.47 USD.**
+- Break-even exchange rate: `S = 2,352 INR` and `D = 58.24 + 28 = 86.24`, so
+  `r* = 2352 / 86.24 = 27.2727` INR per USD. The cushion is 67.53%.
 
 ### Example 2: same, DDP
 
@@ -532,20 +567,15 @@ example duty rate is 10%.
 | Step | Line | Rule | Amount (USD) |
 |---|---|---|---|
 | 1 | Product + freight | as example 1 | 28.00 |
-| 3 | Duty | 0.10 × 80.00 (fixed: customs value typed) | 8.00 |
+| 3 | Duty | 0.10 × 80.00 (customs value typed: a fixed amount) | 8.00 |
 | 4–6 | Fees, payout, FX fee | as example 1 | 12.00 / 88.00 / 1.76 |
 | 7 | **Profit if kept** | 100 − 12 − 1.76 − 28 − 8 | **50.24** |
 | | **Expected profit** | ρ = 0 | **50.24** (margin 50.24%) |
 
-Break-even price: `x* = (28 + 8) / 0.8624 = 41.7440`.
-- **Break-even price: 41.74 USD.**
-- Rounded-up break-even (CA-3): **41.75**.
-  - At 41.74 the rounded lines already give a profit of exactly 0.00: fees 5.0088 → 5.01, FX fee
-    0.7346 → 0.73.
-  - CA-3 starts from the exact value and rounds up, so its headline is still 41.75.
-
-Break-even exchange rate: `D = 50.24 + 28 = 78.24`, so `r* = 2352 / 78.24 = 30.0613`. The cushion is
-64.21%.
+- Break-even price: `x* = (28 + 8) / 0.8624 = 41.743970…`. Exact value 41.7440.
+  **Break-even price: 41.75 USD** (rounded up).
+- Break-even exchange rate: `D = 50.24 + 28 = 78.24`, so `r* = 2352 / 78.24 = 30.0613`. The cushion
+  is 64.21%.
 
 ### Example 3: UK → UK, VAT accounted for by the seller
 
@@ -553,7 +583,7 @@ Inputs:
 - price 120.00 GBP including 20% VAT;
 - product 40.00, fulfilment 8.00;
 - fees 10% of the price with VAT;
-- no FX.
+- home currency GBP, so no FX.
 
 | Step | Line | Rule | Amount (GBP) |
 |---|---|---|---|
@@ -567,11 +597,8 @@ Inputs:
 | | **Margin (without VAT)** | 40 / 100 | **40.00%** |
 | | Margin on price with VAT | 40 / 120 | 33.33% |
 
-Break-even price: `a = 1/1.2 − 0.10 = 0.733333`, so `x* = 48 / 0.733333 = 65.4545` (including VAT).
-- **Break-even price: 65.45 GBP.**
-- Rounded-up break-even (CA-3): **65.46**.
-- At 65.45 the rounded lines give −0.01: VAT 10.9083 → 10.91, price without VAT 54.54, fees
-  6.545 → 6.55, so 54.54 − 6.55 − 48 = −0.01.
+Break-even price: `a = 1/1.2 − 0.10 = 0.733333`, so `x* = 48 / 0.733333 = 65.454545…` (including
+VAT). Exact value 65.4545. **Break-even price: 65.46 GBP** (rounded up).
 
 ### Example 4: example 3 with 5% returns
 
@@ -596,8 +623,8 @@ value 20.00.
 Break-even price:
 - `A = 0.95 × 0.733333 + 0.05 × 0 = 0.696667`;
 - `B = 0.95 × 48 + 0.05 × 36 = 47.40`;
-- `x* = 68.0383`.
-- **Break-even price: 68.04 GBP.** Rounded-up break-even (CA-3): 68.04.
+- `x* = 68.038278…`;
+- **Break-even price: 68.04 GBP.**
 
 ### Example 5: no new costs, matching today's engine
 
@@ -610,44 +637,45 @@ Inputs:
 - platform fee 12%, payment fee 2.9%;
 - no tax, duty, FX fee or returns.
 
-| Step | Line | Rule | Unrounded | Line (USD) |
+| Step | Line | Rule | Unrounded | Display (USD) |
 |---|---|---|---|---|
 | 1 | Product | 1400 / 84 | 16.666667 | 16.67 |
 | 1 | Other | 100 / 84 | 1.190476 | 1.19 |
 | 1 | Shipping | USD | 6 | 6.00 |
 | 4 | Platform fee | 0.12 × 36 | 4.32 | 4.32 |
 | 4 | Payment fee | 0.029 × 36 | 1.044 | 1.04 |
-| 7 | **Profit if kept = expected** | 36 − 29.22 | 6.778857 | **6.78** |
+| 7 | **Profit if kept = expected** | 36 − 29.221143 | 6.778857 | **6.78** |
 
-Comparison with today's engine:
+The displayed lines add up to 29.22, and 36.00 − 29.22 = 6.78, so no rounding note is needed.
 
-| Result | Today's engine (unrounded, as shown) | Cost model |
+| Result | Today's engine | Cost model 2.0 |
 |---|---|---|
-| Profit | 6.778857 (shown 6.78) | 6.78 from rounded lines; the unrounded shadow is 6.778857 |
-| Margin | 18.8302% (shown 18.83%) | 6.78 / 36 = 18.83% |
-| Break-even price | 28.0342 (shown 28.03) | `x* = 23.857143 / 0.851 = 28.0342` → **28.03**; rounded-up break-even (CA-3) 28.04 (28.03 already gives 0.00 through the rounded lines) |
-| Break-even rate | 60.8865, cushion 27.52% | `S = 1500`, `D = 36 × 0.851 − 6 = 24.636` → 60.8865, 27.52% |
+| Profit | 6.778857 (shown 6.78) | 6.778857 (shown 6.78) |
+| Margin | 18.8302% (shown 18.83%) | 18.8302% (shown 18.83%) |
+| Break-even price | 28.034245 (Studio shows 28.03) | exact 28.034245; **shown 28.04**, rounded up (decision O-1) |
+| Break-even rate | 60.8865, cushion 27.52% | 60.8865, cushion 27.52% |
 
-The unrounded shadow aggregate equals the engine at relative tolerance 1e-12, which is the pack's
-CA-2 parity test.
+The unrounded values equal the engine at relative tolerance 1e-12. The only visible difference is the
+break-even rounding direction, which is the approved O-1.
 
 ### Example 6: a loss
 
 Example 1 at a price of 30.00 USD.
 
-| Step | Line | Rule | Amount (USD) |
-|---|---|---|---|
-| 1 | Product + freight | | 28.00 |
-| 4 | Fees | 0.12 × 30 | 3.60 |
-| 5 | Payout | 30 − 3.60 | 26.40 |
-| 6 | FX fee | 0.02 × 26.40 = 0.528 | 0.53 |
-| 7 | **Profit if kept = expected** | 30 − 3.60 − 0.53 − 28 | **−2.13** (status LOSS) |
-| | Margin | −2.13 / 30 | −7.10% |
+| Step | Line | Rule | Unrounded | Display (USD) |
+|---|---|---|---|---|
+| 1 | Product + freight | | 28 | 28.00 |
+| 4 | Fees | 0.12 × 30 | 3.6 | 3.60 |
+| 5 | Payout | 30 − 3.60 | 26.4 | 26.40 |
+| 6 | FX fee | 0.02 × 26.40 | 0.528 | 0.53 |
+| 7 | **Profit if kept = expected** | 30 − 3.6 − 0.528 − 28 | −2.128 | **−2.13** (status LOSS) |
+| | **Margin** | −2.128 / 30 | −7.0933% | **−7.09%** |
 
-The break-even price is unchanged at **32.47**, above the current price.
-
-Break-even exchange rate: `D = 25.872`, so `r* = 2352 / 25.872 = 90.9091`. The rupee would have to
-weaken to 90.91 per USD. The cushion is −8.23%, negative because the run already loses money.
+- The displayed lines add up: 30.00 − 3.60 − 0.53 − 28.00 = −2.13.
+- The margin is now −7.09%. Revision 1 gave −7.10%, which was the rounded profit ÷ price.
+- **Break-even price: 32.47**, unchanged and above the current price.
+- Break-even exchange rate: `D = 25.872`, so `r* = 2352 / 25.872 = 90.9091`. The rupee would have to
+  weaken to 90.91 per USD. The cushion is −8.23%, negative because the run already loses money.
 
 ### Example 7: multi-unit order fee
 
@@ -660,9 +688,8 @@ per_order`, `units_in_basis = 3`).
 | 7 | **Profit if kept = expected** | 40.00 − 0.50 | **39.50** per unit (118.50 per order) |
 | | Margin (without VAT) | 39.50 / 100 | 39.50% (32.92% on the price with VAT) |
 
-For comparison, a single-unit order bears the full 1.50 and makes 38.50.
-
-Break-even price: `x* = 48.50 / 0.733333 = 66.1364`, so **66.14 GBP**.
+- For comparison, a single-unit order bears the full 1.50 and makes 38.50.
+- Break-even price: `x* = 48.50 / 0.733333 = 66.136364…`, so **66.14 GBP**.
 
 ### Example 8: the rate includes the provider's margin
 
@@ -670,18 +697,18 @@ Example 1, but the user types the provider's all-in rate, 84 × (1 − 0.02) = *
 "rate includes provider margin". No FX fee line exists, and entering one is rejected
 (`FX_FEE_DOUBLE_COUNTED`).
 
-| Step | Line | Rule | Amount (USD) |
-|---|---|---|---|
-| 1 | Product | 1680 / 82.32 = 20.408163 | 20.41 |
-| 1 | Freight | 672 / 82.32 = 8.163265 | 8.16 |
-| 4–5 | Fees, payout | as example 1 | 12.00 / 88.00 |
-| 6 | FX fee | not created | — |
-| 7 | **Profit if kept = expected** | 88 − 20.41 − 8.16 | **59.43** |
-| | Home currency | 88 × 82.32 = 7,244.16 INR; − 2,352 INR | **4,892.16 INR**, the same as example 1 |
+| Step | Line | Rule | Unrounded | Display (USD) |
+|---|---|---|---|---|
+| 1 | Product | 1680 / 82.32 | 20.408163 | 20.41 |
+| 1 | Freight | 672 / 82.32 | 8.163265 | 8.16 |
+| 4–5 | Fees, payout | as example 1 | 12 / 88 | 12.00 / 88.00 |
+| 6 | FX fee | not created | — | — |
+| 7 | **Profit if kept = expected** | 88 − 28.571429 | 59.428571 | **59.43** (margin 59.43%) |
+| | Home currency | 59.428571 × 82.32 | 4,892.16 | **4,892.16 INR**, the same as example 1 |
 
 - The USD figure (59.43 against 58.24) differs only because it is restated at 82.32 instead of 84.
   The seller's real profit, in INR, is identical.
-- Break-even price: `x* = 28.571429 / 0.88 = 32.4675`, so **32.47**, the same as example 1.
+- Break-even price: `x* = 28.571429 / 0.88 = 32.467532…`, so **32.47**, the same as example 1.
 - Break-even rate: `r* = 2352 / 88 = 26.7273` all-in, which equals 27.2727 × 0.98. The cushion is
   67.53%, the same as example 1.
 
@@ -696,99 +723,141 @@ Example 3 with `taxAccountedBy = marketplace`.
 | 5 | **Payout** | 120 − 20 − 12 | **88.00** (example 3: 108.00, then the seller remits 20.00) |
 | 7 | **Profit if kept = expected** | 100 − 12 − 40 − 8 | **40.00**, margin 40.00% |
 
-Break-even price: 65.45 (rounded-up break-even, CA-3: 65.46), the same as example 3.
+- **Break-even price: 65.46** (exact 65.4545), the same as example 3.
+- VAT is removed once in both variants; only who remits it changes. **[Needs professional check]**
 
-VAT is removed once in both variants; only who remits it changes. **[Needs professional check]**
+### Example 10: example 9 with the payout converted to INR
+
+Example 9, but the seller's home currency is INR. Under More costs: rate 110 INR per GBP
+(`source_per_target`; this rate is illustrative) and FX fee 2% of the converted payout.
+
+| Step | Line | Rule | Amount (GBP) |
+|---|---|---|---|
+| 1 | Product, fulfilment | already GBP: nothing to convert | 40.00, 8.00 |
+| 2 | VAT in price | kept by the marketplace | 20.00 |
+| 4 | Fees | 0.10 × 120 | 12.00 |
+| 5 | Payout | 120 − 20 − 12 | 88.00 |
+| 6 | **FX fee** | 0.02 × 88.00 (= 2% of 9,680 INR, restated) | **1.76** |
+| 7 | **Profit if kept = expected** | 100 − 12 − 1.76 − 40 − 8 | **38.24** |
+| | Margin (without VAT) | 38.24 / 100 | 38.24% (31.87% on the price with VAT) |
+| | Home currency | 38.24 × 110 | 4,206.40 INR |
+
+- Break-even price: `p = 1/1.2 − 0.10 = 0.733333` and `a = 0.733333 × (1 − 0.02) = 0.718667`, so
+  `x* = 48 / 0.718667 = 66.790353…`. **Break-even price: 66.80 GBP.**
+- Break-even exchange rate: not applicable. No cost is in INR, so the rate does not change the GBP
+  profit (`S = 0`).
 
 ### Summary
 
-| # | Example | Expected profit | Margin (without tax) | Break-even price | Rounded-up break-even (CA-3) | Break-even rate |
+| # | Example | Expected profit | Margin (without tax) | Break-even price (rounded up) | Exact `x*` | Break-even rate |
 |---|---|---|---|---|---|---|
-| 1 | IN→US DAP | 58.24 USD | 58.24% | 32.47 | 32.47 | 27.2727 |
-| 2 | IN→US DDP | 50.24 USD | 50.24% | 41.74 | 41.75 | 30.0613 |
-| 3 | UK, seller VAT | 40.00 GBP | 40.00% | 65.45 | 65.46 | n/a |
-| 4 | UK, 5% returns | 36.20 GBP | 36.20% | 68.04 | 68.04 | n/a |
-| 5 | No new costs (demo) | 6.78 USD | 18.83% | 28.03 | 28.04 | 60.8865 |
-| 6 | Loss | −2.13 USD | −7.10% | 32.47 | 32.47 | 90.9091 |
-| 7 | Order fee, 3 units | 39.50 GBP | 39.50% | 66.14 | 66.14 | n/a |
-| 8 | All-in rate 82.32 | 59.43 USD (4,892.16 INR) | 59.43% | 32.47 | 32.47 | 26.7273 |
-| 9 | UK, marketplace VAT | 40.00 GBP | 40.00% | 65.45 | 65.46 | n/a |
+| 1 | IN→US DAP | 58.24 USD | 58.24% | 32.47 | 32.4675 | 27.2727 |
+| 2 | IN→US DDP | 50.24 USD | 50.24% | 41.75 | 41.7440 | 30.0613 |
+| 3 | UK, seller VAT | 40.00 GBP | 40.00% | 65.46 | 65.4545 | n/a |
+| 4 | UK, 5% returns | 36.20 GBP | 36.20% | 68.04 | 68.0383 | n/a |
+| 5 | No new costs (demo) | 6.78 USD | 18.83% | 28.04 | 28.0342 | 60.8865 |
+| 6 | Loss | −2.13 USD | −7.09% | 32.47 | 32.4675 | 90.9091 |
+| 7 | Order fee, 3 units | 39.50 GBP | 39.50% | 66.14 | 66.1364 | n/a |
+| 8 | All-in rate 82.32 | 59.43 USD (4,892.16 INR) | 59.43% | 32.47 | 32.4675 | 26.7273 |
+| 9 | UK, marketplace VAT | 40.00 GBP | 40.00% | 65.46 | 65.4545 | n/a |
+| 10 | Example 9, INR home currency | 38.24 GBP (4,206.40 INR) | 38.24% | 66.80 | 66.7904 | n/a |
 
 ---
 
 ## 15. Evaluator plan
 
-### 15.1 Files
-All new code goes in the pack's independent calculation package. No protected file changes.
+### 15.1 Files (stage 1: hidden)
+All new code goes in the pack's independent calculation package. No protected file changes. There is
+no API route, no UI, and no change to Studio, Legends or saved analyses.
 
-- `backend/finance/calc/costlines/vocab.py`: additions A-1 and A-2, schema 1.1.
 - `backend/finance/calc/costmodel/`:
-  - `inputs.py`: request fields A-3 to A-7, validation, and the double-counting checks of 6.3 and
-    7.4;
-  - `lines.py`: builds the cost lines of section 4;
-  - `sequence.py`: the order of section 5;
-  - `returns.py`: section 8;
-  - `breakeven.py`: sections 10.1 and 10.2, with the CA-3 verification loop;
-  - `result.py`: section 9 and the version fields of 12.
-- Corridor configuration for `IN-US` (DAP and DDP) and a new `GB-GB`, with `dutyPayer` and
-  `taxAccountedBy`.
-- Frontend, later: a version-aware saved-analysis store (format 2) and the form of section 13. The
-  legacy Studio path stays untouched.
+  - `inputs.py`: the request model and validation, including `FX_FEE_DOUBLE_COUNTED`;
+  - `vocab.py`: the A-1 and A-2 category extension, versions, warning codes and the feature-switch
+    constant;
+  - `evaluate.py`: the lines of section 4, the order of section 5, and returns (section 8);
+  - `breakeven.py`: sections 10.1 and 10.2;
+  - `result.py`: section 9 and the version fields of section 12.
+- `backend/tests/calc/test_calc_layering.py`: one new row, `costmodel` → `money`, `errors`,
+  `costlines`. It sits at the engines level and needs no reference data, because every rate is typed.
+- **The feature switch is a code constant, `COST_MODEL_ENABLED = False`**, not an environment
+  variable. Stage 1 has nothing that reads it except a test that it is off.
 
 ### 15.2 Tests
-- `backend/tests/calc/costmodel/test_examples.py`: the nine examples above as golden files, compared
-  with exact `Decimal` equality (pack D1), including the unrounded values and both break-even
-  numbers.
-- `test_parity_legacy_engine.py`: the CA-2 method.
-  - For any input with no new costs, build the shadow aggregate from the unrounded lines.
-  - Compare it with `finance.engine.calculate_unit_economics` and the Studio break-even rate at
-    relative tolerance 1e-12. "Possible" against "impossible" is compared exactly.
-  - Assert that the displayed profit lies within (counted lines + 1) × half a minor unit.
-  - Generated inputs plus the demo and saved-analysis fixtures.
-  - This is the only test module allowed to import the legacy engine (pack import-boundary rule).
-- `test_no_double_counting.py`: `FX_FEE_DOUBLE_COUNTED` and `TAX_DOUBLE_COUNTED`; VAT removed exactly
-  once under both `taxAccountedBy` values.
-- `test_breakeven.py`: linear cases, `A ≤ 0`, round-up verification, and break-even rate parity with
-  `service.py` when no new costs are present.
-- `test_versions.py`: format-1 analyses load as `legacy-1.0` and produce byte-identical results to
-  today's engine.
-- `backend/tools/check_m1_guards.py` must still print OK, so protected files and the import boundary
-  are unchanged.
+- `test_costmodel_examples.py`: the ten examples above, compared with exact `Decimal` equality, both
+  unrounded and displayed values.
+- `test_costmodel_parity.py`: the CA-2 method under CM-1.
+  - At least 1,000 generated inputs with no new costs.
+  - Profit, total costs, margin and break-even price are compared with
+    `finance.engine.calculate_unit_economics`, and the break-even rate with the Studio `_break_even_fx`.
+  - Relative tolerance 1e-12, with an absolute floor of 1e-12 × the selling price for values near
+    zero.
+  - "Possible" against "impossible" break-even is compared exactly.
+  - This is the only module that imports the legacy engine (pack import-boundary rule).
+- `test_costmodel_breakeven.py`:
+  - at least 1,000 generated inputs using the new costs, where the unrounded expected profit at the
+    exact `x*` is zero;
+  - the rounded-up price is never loss-making;
+  - cases with no break-even;
+  - zero costs.
+- `test_costmodel_inputs.py`:
+  - invalid input;
+  - `FX_FEE_DOUBLE_COUNTED`;
+  - costs the buyer pays are never counted;
+  - VAT is removed exactly once under both `taxAccountedBy` values;
+  - the 5-day rate warning;
+  - `RETURNS_IMPROVE_PROFIT`;
+  - the feature switch is off.
+- `backend/tools/check_m1_guards.py` must still print OK.
 
-### 15.3 Switching Studio over safely
-1. **Dark.** The evaluator and tests ship with no UI change. The legacy path keeps serving every user.
+### 15.3 Switching Studio over safely (later stages)
+1. **Dark** (stage 1, this build). The evaluator and tests ship with no UI change. The legacy path
+   keeps serving every user.
 2. **Shadow.** In development and tests, every Studio request with no new costs also runs through the
-   cost model and is compared with CA-2. Any difference fails CI.
-3. **Opt-in preview.** New analyses can choose "Cost model 2.0 (preview)" behind a feature flag,
-   default off. Results show the version, rate source and rate date.
+   cost model and is compared under CA-2. Any difference fails CI.
+3. **Opt-in preview.** New analyses can choose "Cost model 2.0 (preview)" when
+   `COST_MODEL_ENABLED` is true. Results show the version and the "Rate entered on" date.
 4. **Default for new analyses** only after the golden and parity suites have passed and the tax items
    have had a professional check.
 5. **Saved analyses and cards** stay on `legacy-1.0` until the user explicitly recalculates them
    (section 12).
-6. **Rollback.** Turning the flag off returns every user to the legacy path. Saved format-2 analyses
-   keep their version and are re-run by the cost model only when it is enabled. Otherwise they open
-   read-only with a notice.
-
-Adding the flag needs an environment variable, which needs approval before it is added.
+6. **Rollback.** Setting the constant to false and deploying returns every user to the legacy path.
+   Saved format-2 analyses keep their version and open read-only with a notice while the switch is
+   off.
 
 ---
 
-## 16. Open decisions
+## 16. Decisions
 
-| ID | Question | Proposal |
+| ID | Question | Decision (revision 2) |
 |---|---|---|
-| O-1 | Headline break-even: the exact value to two decimals (today's Studio, and the figures 32.47 / 41.74 / 65.45 in this brief) or the pack's CA-3 "rounded up and verified" (32.47 / 41.75 / 65.46)? | Show both. Call the first "Break-even price" and the second "Rounded-up break-even (CA-3)", and record the choice as a CA amendment. Neither label claims to be the lowest price with no loss: after line rounding, the cent below can also give 0.00 (examples 2 and 5) |
-| O-2 | US customs value: typed only, or "price without tax" as an option? | Typed only in 2.0; the option behind More costs, marked for professional check |
-| O-3 | A separate rate for converting the payout and for paying costs | Not in 2.0 |
-| O-4 | A negative returns line: should it be a credit or allowed as negative? | Keep it with the warning in 2.0; decide with the J1 invariants (CL rules) |
-| O-5 | Approve schema 1.1 additions A-1 to A-9 | Required before the evaluator starts |
+| O-1 | Which break-even price is shown? | One: `x*` rounded up to the next cent. The exact value stays in the result data. Verification loop removed (CM-1) |
+| O-2 | US customs value | Typed only. The price-based option is removed from 2.0 (T-A4) |
+| O-3 | A separate payout rate | Not in 2.0 |
+| O-4 | A negative returns line | Keep the value and show `RETURNS_IMPROVE_PROFIT` |
+| O-5 | Schema additions | Approved with the revision-2 changes (section 3.2) |
+| CM-1 | Rounding | Calculate unrounded, round only for display (section 11) |
+| CM-2 | Typed-rate date | "Entered on"; warn after 5 days (section 6.2) |
 
 ---
 
-## 17. Verification
+## 17. Verification and changes
 
 | Check | By | Result |
 |---|---|---|
-| Examples computed from the rules with `Decimal` (half-up lines) | Author's script, scratch only, not committed | All nine as tabled |
-| Independent recalculation from the written rules only, plus example 5 against the real legacy engine (`calculate_unit_economics`, `_break_even_fx`) | Read-only reviewer that did not write this document | All nine examples and the summary agree. Seven wording ambiguities were found and fixed in this version: unrounded `D`, the rounded-up break-even label, the home-currency formula, flat fees under an FX fee, unrounded bases for the FX fee and returns line, VAT and net-price rounding, and the returned-order payout, flat fees and advertising. No example number changed |
+| Revision 1 examples computed from the rules with `Decimal` | Author's script (scratch only) | As tabled in revision 1 |
+| Revision 1 independent recalculation from the written rules, plus example 5 against the real legacy engine | Read-only reviewer that did not write this document | All nine agreed; seven wording ambiguities fixed |
+| Revision 1 independent recalculation by the product owner | Product owner | All nine profits and exact break-evens matched |
+| Revision 2 examples (all ten) | The stage-1 evaluator's golden tests (`test_costmodel_examples.py`) | See that commit |
 | Professional tax review | Not done | **Required** before any tax result is shown as correct |
+
+**Revision 2 changes:**
+- removed the price-based customs value, and recorded the returns-term issue (T-A4);
+- adopted CM-1 unrounded calculation, which changes the example 6 margin to −7.09%;
+- one break-even price, rounded up;
+- no import VAT lines and no `TAX_DOUBLE_COUNTED`; a VAT hint added to "Other costs";
+- scope B home currency and example 10;
+- return assumptions shown beside the return rate;
+- "rate entered on" with a 5-day warning (CM-2);
+- a code-constant feature switch;
+- decisions O-1 to O-5 recorded;
+- "outbound costs already spent" now lists insurance, brokerage, packaging and other costs.
