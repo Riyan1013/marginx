@@ -40,6 +40,8 @@ export type ExplainOutcome =
   /** The AI's answer failed the grounding check (a number not from the engine), or every provider failed. */
   | { kind: "failed"; message: string }
   | { kind: "invalid"; message: string }
+  /** A rate limit was reached (HTTP 429); the message says when to try again. */
+  | { kind: "limited"; message: string }
   | { kind: "unreachable" }
   | { kind: "aborted" }
 
@@ -81,6 +83,9 @@ export async function explainAnalysis(
     }
     if (response.status === 422) return { kind: "invalid", message: detailMessage(body, "The analysis inputs are not valid.") }
     if (response.status === 502) return { kind: "failed", message: detailMessage(body, "The AI Analyst could not answer.") }
+    if (response.status === 429) {
+      return { kind: "limited", message: detailMessage(body, "The AI Analyst limit is reached. Please try again later.") }
+    }
     return { kind: "unreachable" }
   } catch (error) {
     return isAbort(error) ? { kind: "aborted" } : { kind: "unreachable" }

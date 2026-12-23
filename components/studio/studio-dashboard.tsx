@@ -42,6 +42,7 @@ import { SCENARIO_META } from "./scenario-meta"
 import {
   EmptyState,
   EngineUnreachable,
+  RateLimitNotice,
   InvalidBanner,
   LastValidBadge,
   ProgressLine,
@@ -109,7 +110,7 @@ function SetupToggle({
 }
 
 /** What the results area is showing. */
-export type Phase = "loading" | "ready" | "invalid" | "empty" | "unreachable"
+export type Phase = "loading" | "ready" | "invalid" | "empty" | "unreachable" | "limited"
 
 /** A recalculation request: immediate (button, retry, load) or debounced (typing). */
 interface Trigger {
@@ -162,6 +163,17 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
   const support = useCurrencySupport()
   const supportedCodes = support?.codes ?? null
   const lastSent = useRef<string | null>(null)
+  const [limit, setLimit] = useState<{ message: string; retryAfterSeconds: number } | null>(null)
+
+  // After a rate limit, recalculate once the wait is over.
+  useEffect(() => {
+    if (phase !== "limited" || !limit) return
+    const timer = window.setTimeout(
+      () => setTrigger((current) => ({ id: current.id + 1, immediate: true })),
+      limit.retryAfterSeconds * 1000,
+    )
+    return () => window.clearTimeout(timer)
+  }, [phase, limit])
 
   // Recalculate whenever the inputs change (debounced) or a trigger fires (immediately).
   // All state updates happen in the timer callback, never synchronously in the effect body.
@@ -208,6 +220,12 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
           setMessages(outcome.messages)
           setPhase("invalid")
           report(true)
+        } else if (outcome.kind === "limited") {
+          // Rate limited: keep the last results, say why, and retry by itself.
+          setLimit({ message: outcome.message, retryAfterSeconds: outcome.retryAfterSeconds })
+          setPhase("limited")
+          report(true)
+          lastSent.current = null
         } else {
           setPhase("unreachable")
           report(false)
@@ -411,6 +429,7 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
             {phase === "invalid" && (
               <InvalidBanner fieldCount={errorCount} messages={messages} showingLastResults={showResults} />
             )}
+            {phase === "limited" && limit && <RateLimitNotice message={limit.message} />}
             {phase === "unreachable" && (
               <EngineUnreachable onRetry={() => recalculate(true)} retrying={pending} />
             )}

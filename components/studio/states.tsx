@@ -101,6 +101,19 @@ export function EngineUnreachable({ onRetry, retrying }: { onRetry: () => void; 
   )
 }
 
+/** A rate limit was reached; the last results stay on screen and Studio retries by itself. */
+export function RateLimitNotice({ message }: { message: string }) {
+  return (
+    <p
+      role="status"
+      className="flex items-start gap-3 rounded-card border border-line bg-raised px-5 py-3 text-[13px] text-ink-2"
+    >
+      <Icon.Refresh className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
+      <span className="flex-1">{message}</span>
+    </p>
+  )
+}
+
 /** Nothing entered yet. */
 export function EmptyState({ onLoadDemo }: { onLoadDemo: () => void }) {
   return (

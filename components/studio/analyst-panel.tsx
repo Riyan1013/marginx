@@ -127,6 +127,13 @@ export function AnalystPanel({ request }: { request: StudioAnalysisRequest | nul
           {busy ? "Explaining…" : "Explain this analysis"}
         </Button>
       </form>
+      <p id="analyst-notice" className="-mt-2 flex items-start gap-2 text-[12px] leading-5 text-ink-3">
+        <Icon.Shield className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <span>
+          Clicking sends this analysis (your prices, costs, fees, exchange rate and question) to Google Gemini, or
+          to Groq if Gemini cannot answer. Nothing is sent until you click.
+        </span>
+      </p>
 
       {busy && (
         <div className="flex flex-col gap-3" role="status" aria-label="The AI Analyst is writing the explanation">

@@ -1,0 +1,244 @@
+"""Rate limits for the Studio and AI Analyst endpoints.
+
+Chosen limits (per caller key; see ``clientip`` for the three modes):
+
+Studio (analysis, sensitivity, currencies). These are cheap engine calls,
+and Studio recalculates automatically 400 ms after typing stops, with a
+sensitivity request after each analysis. Even nonstop typing stays below
+about 300 requests a minute, so:
+    visitor            600 per minute
+    direct             600 per minute, all direct callers together
+    shared             6,000 per minute (one Vercel address may carry many visitors)
+
+AI Analyst (explain). Each request can call Gemini twice (one grounding
+correction) and then Groq, so these are strict:
+    visitor            5 per 10 minutes, and 30 per UTC day
+                       (IPv6 visitors grouped by /48)
+    direct             the same, for all direct callers together
+    shared             30 per hour, and 100 per UTC day
+    everyone together  40 per hour, and 200 per UTC day, in every mode
+
+The global hourly cap means nobody can use up a whole day's AI budget in
+one burst. The analyst status check is not limited: it sends nothing to
+an AI and is read once per page load.
+
+Windows are fixed and aligned to the clock: minutes, ten minutes, hours, and
+the UTC day (reset at 00:00 UTC). A refused request is not counted. Every
+accepted explain request counts, including ones the server later rejects.
+
+The counters live in memory in one process. A restart or redeploy resets
+them, and two backend instances would each keep their own. That is enough
+for one Render instance; a shared store would be needed to scale out.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from .clientip import CLIENT_IP_HEADER, SECRET_HEADER, Caller, identify
+
+
+@dataclass(frozen=True)
+class Rule:
+    scope: str  # "visitor" (per caller key) or "global"
+    limit: int
+    window: int  # seconds
+    message: str  # shown to the user; {limit}, {span} and {wait} are filled in
+
+
+MINUTE, HOUR, DAY = 60, 3600, 86400
+
+STUDIO_MESSAGE = (
+    "You are recalculating faster than MarginX allows. "
+    "Results will update again in {wait}."
+)
+AI_SHORT_MESSAGE = (
+    "You have reached the AI Analyst limit of {limit} explanations per {span}. "
+    "Try again in {wait}. Everything else in MarginX still works."
+)
+AI_DAY_MESSAGE = (
+    "You have reached today's AI Analyst limit of {limit} explanations. "
+    "It resets at midnight UTC, in {wait}. Everything else in MarginX still works."
+)
+AI_GLOBAL_HOUR_MESSAGE = (
+    "The AI Analyst is busy: it has reached its hourly limit for all users. "
+    "Try again in {wait}. Everything else in MarginX still works."
+)
+AI_GLOBAL_DAY_MESSAGE = (
+    "The AI Analyst has reached its daily limit for all users. "
+    "It resets at midnight UTC, in {wait}. Everything else in MarginX still works."
+)
+
+STUDIO_RULES = {
+    "visitor": (Rule("visitor", 600, MINUTE, STUDIO_MESSAGE),),
+    "direct": (Rule("visitor", 600, MINUTE, STUDIO_MESSAGE),),
+    "shared": (Rule("visitor", 6000, MINUTE, STUDIO_MESSAGE),),
+}
+AI_GLOBAL_HOUR = Rule("global", 40, HOUR, AI_GLOBAL_HOUR_MESSAGE)
+AI_GLOBAL = Rule("global", 200, DAY, AI_GLOBAL_DAY_MESSAGE)
+_AI_STRICT = (
+    Rule("visitor", 5, 10 * MINUTE, AI_SHORT_MESSAGE),
+    Rule("visitor", 30, DAY, AI_DAY_MESSAGE),
+    AI_GLOBAL_HOUR,
+    AI_GLOBAL,
+)
+AI_RULES = {
+    "visitor": _AI_STRICT,
+    "direct": _AI_STRICT,
+    "shared": (
+        Rule("visitor", 30, HOUR, AI_SHORT_MESSAGE),
+        Rule("visitor", 100, DAY, AI_DAY_MESSAGE),
+        AI_GLOBAL_HOUR,
+        AI_GLOBAL,
+    ),
+}
+
+#: (method, path) -> group. Paths are matched exactly, as routing sees them.
+GROUPS: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/studio/analysis"): "studio",
+    ("POST", "/api/v1/studio/sensitivity"): "studio",
+    ("GET", "/api/v1/studio/currencies"): "studio",
+    ("GET", "/api/v1/safety/check"): "studio",
+    ("POST", "/api/v1/analyst/explain"): "ai",
+}
+RULES = {"studio": STUDIO_RULES, "ai": AI_RULES}
+
+#: Above this many live Studio counters, expired ones are pruned (at most once
+#: every PRUNE_EVERY seconds); if still above, the Studio counters are dropped.
+#: AI counters are never dropped: they can only grow with accepted AI
+#: requests, which the global caps hold to a few hundred a day.
+MAX_COUNTERS = 50_000
+PRUNE_EVERY = 10.0
+
+
+def _span(seconds: int) -> str:
+    if seconds % HOUR == 0:
+        hours = seconds // HOUR
+        return "hour" if hours == 1 else f"{hours} hours"
+    minutes = seconds // MINUTE
+    return "minute" if minutes == 1 else f"{minutes} minutes"
+
+
+def _wait(seconds: int) -> str:
+    if seconds < 90:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    minutes = math.ceil(seconds / MINUTE)
+    if minutes < 90:
+        return f"about {minutes} minutes"
+    hours = math.ceil(seconds / HOUR)
+    return f"about {hours} hours"
+
+
+@dataclass(frozen=True)
+class Refusal:
+    rule: Rule
+    retry_after: int
+
+    def message(self) -> str:
+        return self.rule.message.format(
+            limit=self.rule.limit, span=_span(self.rule.window), wait=_wait(self.retry_after)
+        )
+
+
+class Limiter:
+    """Fixed-window counters, safe across threads."""
+
+    def __init__(self, clock: Callable[[], float] = time.time):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._counts: dict[str, dict[tuple[int, str, int, int], int]] = {"studio": {}, "ai": {}}
+        self._last_prune = 0.0
+
+    def reset(self) -> None:
+        with self._lock:
+            for counts in self._counts.values():
+                counts.clear()
+            self._last_prune = 0.0
+
+    def size(self) -> int:
+        return sum(len(counts) for counts in self._counts.values())
+
+    def check(self, group: str, caller: Caller) -> Refusal | None:
+        """Count the request, or refuse it without counting it."""
+        now = self._clock()
+        rules = RULES[group][caller.mode]
+        caller_key = caller.key_for(group)
+        with self._lock:
+            counts = self._counts[group]
+            slots = []
+            for index, rule in enumerate(rules):
+                start = int(now // rule.window) * rule.window
+                key = caller_key if rule.scope == "visitor" else "*"
+                slot = (index, key, rule.window, start)
+                if counts.get(slot, 0) >= rule.limit:
+                    retry = max(1, math.ceil(start + rule.window - now))
+                    return Refusal(rule, retry)
+                slots.append(slot)
+            for slot in slots:
+                counts[slot] = counts.get(slot, 0) + 1
+            if group == "studio" and len(counts) > MAX_COUNTERS and now - self._last_prune >= PRUNE_EVERY:
+                self._prune_studio(now)
+        return None
+
+    def _prune_studio(self, now: float) -> None:
+        self._last_prune = now
+        live = {slot: n for slot, n in self._counts["studio"].items() if slot[3] + slot[2] > now}
+        self._counts["studio"] = live if len(live) <= MAX_COUNTERS else {}
+
+
+LIMITER = Limiter()
+
+
+def reset_limits() -> None:
+    """Clear every counter (tests, and nothing else)."""
+    LIMITER.reset()
+
+
+def _route_path(scope: dict) -> str:
+    """The path as the app's routes see it, without any root_path prefix."""
+    path = scope.get("path", "")
+    root = scope.get("root_path", "")
+    if root and path.startswith(root):
+        path = path[len(root):]
+    return path
+
+
+def install_safety(app: FastAPI, limiter: Limiter | None = None) -> None:
+    active = limiter or LIMITER
+
+    @app.get("/api/v1/safety/check", tags=["safety"])
+    def safety_check(request: Request) -> dict:
+        """Rollout check for the proxy secret. Reports only yes/no facts and
+        the mode: never an IP address, and never the secret."""
+        client = request.client.host if request.client else None
+        return {
+            "mode": identify(request.headers, client).mode,
+            "proxyHeaderReceived": bool(request.headers.get(SECRET_HEADER)),
+            "visitorIpReceived": bool(request.headers.get(CLIENT_IP_HEADER)),
+        }
+
+    @app.middleware("http")
+    async def rate_limit(request: Request, call_next):
+        group = GROUPS.get((request.method, _route_path(request.scope)))
+        if group is None:
+            return await call_next(request)
+        client = request.client.host if request.client else None
+        refusal = active.check(group, identify(request.headers, client))
+        if refusal is None:
+            return await call_next(request)
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": refusal.message(),
+                "limit": "ai_total" if refusal.rule.scope == "global" else group,
+                "retryAfterSeconds": refusal.retry_after,
+            },
+            headers={"Retry-After": str(refusal.retry_after)},
+        )

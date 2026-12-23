@@ -135,6 +135,14 @@ The Analyst needs `GEMINI_API_KEY` and/or `GROQ_API_KEY` on the backend. Without
 
 Live-checked on 2026-12-18 with a real Gemini key: the request format is accepted, and a full explanation of the demo takes a few seconds and passes the grounding check.
 
+Clicking **Explain this analysis** sends the analysis (prices, costs, fees, exchange rate and the optional question) to Google Gemini, or to Groq if Gemini cannot answer. The panel says so beside the button, and nothing is sent until the user clicks.
+
+### Rate limits
+
+`backend/finance/safety/` limits Studio and the AI Analyst. Studio allows 600 requests a minute per visitor, well above nonstop typing (about 300 a minute). The AI Analyst allows 5 explanations per 10 minutes and 30 a day per visitor, and 40 an hour and 200 a day for everyone together. A limit answers HTTP 429 with a friendly message. Studio keeps its last results and recalculates by itself when the wait is over. Counters are kept in memory, so a restart resets them. The limits and the reasons for them are in `backend/finance/safety/limits.py`.
+
+To tell visitors apart behind Vercel, `proxy.ts` forwards the visitor IP with a shared secret, `MARGINX_PROXY_SECRET`. Until the secret is set on both sides, the backend falls back to generous shared limits keyed on the connecting address, so nothing breaks. Without the secret it cannot tell visitors apart. `GET /api/v1/safety/check` reports the mode (`shared`, `visitor` or `direct`) and whether the headers arrived. It never reports an IP address or the secret.
+
 ---
 
 ## Technology Stack
@@ -328,6 +336,12 @@ Backend (AI Analyst only):
 | `GROQ_API_KEY` | unset | Enables Groq, the fallback provider. |
 | `MARGINX_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model. Flash-Lite answers in seconds; `gemini-3.8-flash` took about two minutes in a live test, past the 60-second timeout. |
 | `MARGINX_GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model. It must support strict structured outputs (`openai/gpt-oss-120b` or `openai/gpt-oss-20b`). |
+
+Rate limits (optional, both sides):
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `MARGINX_PROXY_SECRET` | Vercel (Production) and Render | The same long random value on both. Lets the backend trust the visitor IP forwarded by `proxy.ts`. When it is unset on the backend, the shared limits apply. On Render it may hold two comma-separated values while rotating. Set it on Vercel first and redeploy, then on Render. |
 
 The Scenario Studio itself needs no secrets. `MARGINX_API_URL` (optional, default `http://127.0.0.1:8000`) tells Next.js where to proxy `/api/v1/*` requests.
 
