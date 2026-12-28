@@ -1,0 +1,12 @@
+SKU;Product name;Selling price incl VAT (GBP);Product cost (GBP);Fulfilment per unit (GBP);VAT rate (%);Marketplace fee (%);Supplier
+CANDLE-01;Soy candle;24,00;6,50;3,20;;;North
+CUSHION-02;"Cushion; velvet";36,00;11,80;4,60;;12;North
+THROW-03;Wool throw;1.120,00;540,00;18,00;;;Mill
+PRINT-04;Art print;15,00;4,00;4,90;;;Studio
+;;;;;;;
+BOOK-05;Picture book;12,00;5,20;3,10;0;;Press
+VASE-06;Glass vase;29.50;8,00;5,00;;;North
+TRAY-07;Oak tray;;14,00;5,50;;;Mill
+CANDLE-01;Soy candle, large;32,00;9,00;3,90;;;North
+CLOCK-08;Wall clock;£45,00;19,00;6,00;;;Mill
+SOCK-09;Wool socks;9,00;6,00;3,00;;;Mill

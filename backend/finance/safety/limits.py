@@ -10,6 +10,12 @@ about 300 requests a minute, so:
     direct             600 per minute, all direct callers together
     shared             6,000 per minute (one Vercel address may carry many visitors)
 
+Bulk check. One request carries up to 100 products and calculates each twice,
+so it has its own, much lower limit and never uses up the Studio one:
+    visitor            30 per minute (six full files of 500 products)
+    direct             the same, for all direct callers together
+    shared             300 per minute
+
 AI Analyst (explain). Each request can call Gemini twice (one grounding
 correction) and then Groq, so these are strict:
     visitor            5 per 10 minutes, and 30 per UTC day (IPv6: per /64)
@@ -68,6 +74,7 @@ STUDIO_MESSAGE = (
     "You are recalculating faster than MarginX allows. "
     "Results will update again in {wait}."
 )
+BULK_MESSAGE = "You have checked many products in a short time. You can continue in {wait}."
 AI_SHORT_MESSAGE = (
     "You have reached the AI Analyst limit of {limit} explanations per {span}. "
     "Try again in {wait}. Everything else in MarginX still works."
@@ -98,6 +105,11 @@ STUDIO_RULES = {
     "direct": (Rule("visitor", 600, MINUTE, STUDIO_MESSAGE),),
     "shared": (Rule("visitor", 6000, MINUTE, STUDIO_MESSAGE),),
 }
+BULK_RULES = {
+    "visitor": (Rule("visitor", 30, MINUTE, BULK_MESSAGE),),
+    "direct": (Rule("visitor", 30, MINUTE, BULK_MESSAGE),),
+    "shared": (Rule("visitor", 300, MINUTE, BULK_MESSAGE),),
+}
 AI_GLOBAL_HOUR = Rule("global", 40, HOUR, AI_GLOBAL_HOUR_MESSAGE)
 AI_GLOBAL = Rule("global", 200, DAY, AI_GLOBAL_DAY_MESSAGE)
 _AI_STRICT = (
@@ -127,6 +139,7 @@ GROUPS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/rates/latest"): "studio",
     ("POST", "/api/v1/cost-model/evaluate"): "studio",
     ("GET", "/api/v1/safety/check"): "studio",
+    ("POST", "/api/v1/cost-model/bulk"): "bulk",
     ("POST", "/api/v1/analyst/explain"): "ai",
     ("POST", "/api/v1/legends/artwork"): "artwork",
 }
@@ -135,14 +148,15 @@ _ART_STRICT = (
     Rule("visitor", 10, DAY, ART_DAY_MESSAGE, code="visitor_daily_cap"),
 )
 ARTWORK_RULES = {"visitor": _ART_STRICT, "direct": _ART_STRICT, "shared": ()}
-RULES = {"studio": STUDIO_RULES, "ai": AI_RULES, "artwork": ARTWORK_RULES}
+RULES = {"studio": STUDIO_RULES, "bulk": BULK_RULES, "ai": AI_RULES, "artwork": ARTWORK_RULES}
 
-#: Above this many live Studio counters, expired ones are pruned (at most once
-#: every PRUNE_EVERY seconds); if still above, the Studio counters are dropped.
+#: Above this many live Studio (or bulk) counters, expired ones are pruned (at most
+#: once every PRUNE_EVERY seconds); if still above, that group's counters are dropped.
 #: AI and artwork counters are never dropped: they only grow with accepted
 #: requests, which the global and service-wide caps hold to a few hundred a day.
 MAX_COUNTERS = 50_000
 PRUNE_EVERY = 10.0
+PRUNED = ("studio", "bulk")
 
 
 def _span(seconds: int) -> str:
@@ -183,13 +197,13 @@ class Limiter:
         # Slot: (rule, key, window, window start). Keyed by the rule itself, so
         # the global caps are one counter whichever mode a caller is in.
         self._counts: dict[str, dict[tuple[Rule, str, int, int], int]] = {group: {} for group in RULES}
-        self._last_prune = 0.0
+        self._last_prune = dict.fromkeys(PRUNED, 0.0)
 
     def reset(self) -> None:
         with self._lock:
             for counts in self._counts.values():
                 counts.clear()
-            self._last_prune = 0.0
+            self._last_prune = dict.fromkeys(PRUNED, 0.0)
 
     def size(self) -> int:
         return sum(len(counts) for counts in self._counts.values())
@@ -211,14 +225,14 @@ class Limiter:
                 slots.append(slot)
             for slot in slots:
                 counts[slot] = counts.get(slot, 0) + 1
-            if group == "studio" and len(counts) > MAX_COUNTERS and now - self._last_prune >= PRUNE_EVERY:
-                self._prune_studio(now)
+            if group in PRUNED and len(counts) > MAX_COUNTERS and now - self._last_prune[group] >= PRUNE_EVERY:
+                self._prune(group, now)
         return None
 
-    def _prune_studio(self, now: float) -> None:
-        self._last_prune = now
-        live = {slot: n for slot, n in self._counts["studio"].items() if slot[3] + slot[2] > now}
-        self._counts["studio"] = live if len(live) <= MAX_COUNTERS else {}
+    def _prune(self, group: str, now: float) -> None:
+        self._last_prune[group] = now
+        live = {slot: n for slot, n in self._counts[group].items() if slot[3] + slot[2] > now}
+        self._counts[group] = live if len(live) <= MAX_COUNTERS else {}
 
 
 LIMITER = Limiter()

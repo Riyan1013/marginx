@@ -122,6 +122,16 @@ Demo figures (net profit per unit): Best $10.29 (27.1%), Base $6.78 (18.8%), Wor
 - **Saved analyses** live in this browser's `localStorage`. Only the inputs are stored; every listed or reopened analysis is recalculated by the engine. A saved analysis opens at `/studio?analysis=<id>`.
 - **What moves your profit:** `POST /api/v1/studio/sensitivity` moves each input 10% down and up on its own (Base values elsewhere) and runs the engine for each, returning drivers ranked by profit swing plus an engine-computed profit-vs-exchange-rate curve. The Studio shows them as a tornado chart and an FX curve with the break-even and current rate marked, each with a data table.
 
+### Bulk check
+
+**Bulk check (`/bulk`)** runs a CSV of up to 500 products through Full costs. Choose one way of selling, set the shared fees and exchange rate, download the template, and upload the file. The page shows how the file was read (separator, number format, columns, first rows) before anything is calculated, then a summary, a table with the worst products first, the full breakdown of any product, and a CSV export.
+
+- `POST /api/v1/cost-model/bulk` takes up to 100 rows and gives each one to the same evaluator as a single Full costs request. There is no second calculation.
+- **Risk test:** every product is calculated again with freight 50% higher and the US dollar 5% weaker against the rupee. UK sales have no separate freight cost, so fulfilment is raised instead, and there is no currency change because bulk check assumes a GBP payout. "Loses money" is a loss now, "At risk" has no loss now but no profit left in the test, and "Healthy" is a profit in both.
+- The file is read in the browser. Only row numbers and figures are sent, without SKUs or product names, and the server stores nothing.
+- Files can use commas, semicolons or tabs, in UTF-8. One number format applies to the whole file, and the page asks when it is unclear. Rows that cannot be read are listed with their row number and reason.
+- Two files to try are in `docs/samples/`: a clean one for India to USA (DDP), and one for the UK with typical problems.
+
 ### AI Analyst (explanations only)
 
 `POST /api/v1/analyst/explain` asks an AI provider to explain one analysis in plain English. **Google Gemini** is the primary provider and **Groq** the fallback, behind one provider interface (`backend/finance/analyst/providers/`). The AI never produces a figure:
@@ -139,7 +149,7 @@ Clicking **Explain this analysis** sends the analysis (prices, costs, fees, exch
 
 ### Rate limits
 
-`backend/finance/safety/` limits Studio, the AI Analyst and Legends artwork. Studio allows 600 requests a minute per visitor, well above nonstop typing (about 300 a minute). The AI Analyst allows 5 explanations per 10 minutes and 30 a day per visitor (an IPv6 /64), 20 per 10 minutes and 80 a day per IPv6 /48, and 40 an hour and 200 a day for everyone together. Legends artwork allows 4 pictures a minute and 10 a day per visitor, on top of the artwork service's own limits (4 a minute and 40 a day for everyone). A limit answers HTTP 429 with a friendly message. Studio keeps its last results and recalculates by itself when the wait is over. A card keeps its picture or emblem. Counters are kept in memory, so a restart resets them. The limits and the reasons for them are in `backend/finance/safety/limits.py`.
+`backend/finance/safety/` limits Studio, the AI Analyst and Legends artwork. Studio allows 600 requests a minute per visitor, well above nonstop typing (about 300 a minute). The AI Analyst allows 5 explanations per 10 minutes and 30 a day per visitor (an IPv6 /64), 20 per 10 minutes and 80 a day per IPv6 /48, and 40 an hour and 200 a day for everyone together. Legends artwork allows 4 pictures a minute and 10 a day per visitor, on top of the artwork service's own limits (4 a minute and 40 a day for everyone). Bulk check allows 30 requests a minute per visitor (500 products take 5) and 300 for everyone, with at most 100 rows and 256 KB per request. A limit answers HTTP 429 with a friendly message. Studio keeps its last results and recalculates by itself when the wait is over. A card keeps its picture or emblem. Counters are kept in memory, so a restart resets them. The limits and the reasons for them are in `backend/finance/safety/limits.py`.
 
 To tell visitors apart behind Vercel, `proxy.ts` forwards the visitor IP with a shared secret, `MARGINX_PROXY_SECRET`. Until the secret is set on both sides, the backend falls back to generous shared limits keyed on the connecting address, so nothing breaks. Without the secret it cannot tell visitors apart. `GET /api/v1/safety/check` reports the mode (`shared`, `visitor` or `direct`) and whether the headers arrived. It never reports an IP address or the secret.
 

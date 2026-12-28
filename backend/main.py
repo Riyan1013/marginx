@@ -4,6 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from finance.analyst.routes import router as analyst_router
+from finance.fullcosts.bulk import include_bulk_check
 from finance.fullcosts import include_full_costs
 from finance.legends import include_legends
 from finance.rates.routes import router as rates_router
@@ -44,6 +45,7 @@ app.include_router(studio_router)
 app.include_router(rates_router)
 app.include_router(analyst_router)
 include_full_costs(app)  # Full costs (Preview), only while COST_MODEL_ENABLED is on
+include_bulk_check(app)  # Bulk check, together with Full costs
 include_legends(app)  # Market Legends, behind finance/legends/config.py
 install_safety(app)  # rate limits on Studio and the AI Analyst (finance/safety)
 
