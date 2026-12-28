@@ -24,8 +24,9 @@ const MORE_ROWS: readonly NumericField[] = [
   "paymentFeePercent",
 ]
 
+// The names keep at least 7.5rem; in a narrow card the two input columns give way instead.
 const ROW_GRID =
-  "grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_7rem_minmax(0,11rem)_minmax(0,11rem)] sm:gap-x-4"
+  "grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[minmax(7.5rem,1fr)_7rem_minmax(0,11rem)_minmax(0,11rem)] sm:gap-x-4"
 
 interface ScenarioGridProps {
   /** The form as shown (numbers in the chosen style). */
