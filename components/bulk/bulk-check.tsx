@@ -52,6 +52,9 @@ interface Finished {
   fileName: string
   rows: ResultRow[]
   method: SellingMethod
+  /** The shared values and the day they were calculated with. */
+  shared: FullForm
+  date: string
   style: NumberStyle
   separator: Separator
   /** What it was calculated from. */
@@ -192,7 +195,7 @@ export default function BulkCheck() {
     // Move to the results only if the user is still waiting here.
     const at = document.activeElement
     if (at === null || at === document.body || controls.current?.contains(at)) document.getElementById("bulk-results-heading")?.focus()
-    setFinished({ fileName: file.name, rows: joinResults(products, answers), method, style, separator: opened.separator, key: runKey })
+    setFinished({ fileName: file.name, rows: joinResults(products, answers), method, shared, date: localToday(), style, separator: opened.separator, key: runKey })
     setRun(null)
   }
 
@@ -349,7 +352,11 @@ export default function BulkCheck() {
                 rows={finished.rows}
                 method={finished.method}
                 stale={stale || running}
-                onExport={() => download("marginx-bulk-results.csv", exportResults(finished.rows, sellingCurrency(finished.method), finished.style, finished.separator))}
+                onExcel={async () => {
+                  const { XLSX_TYPE, excelFile } = await import("@/lib/bulk/xlsx") // only needed here
+                  download("marginx-bulk-results.xlsx", excelFile(finished), XLSX_TYPE)
+                }}
+                onCsv={() => download("marginx-bulk-results.csv", exportResults(finished.rows, sellingCurrency(finished.method), finished.style, finished.separator))}
               />
             )}
           </StepCard>

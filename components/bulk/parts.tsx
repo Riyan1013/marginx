@@ -55,8 +55,8 @@ export function GroupPill({ group }: { group: Group }) {
   )
 }
 
-export function download(name: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }))
+export function download(name: string, content: BlobPart, type = "text/csv;charset=utf-8") {
+  const url = URL.createObjectURL(new Blob([content], { type }))
   const link = document.createElement("a")
   link.href = url
   link.download = name

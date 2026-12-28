@@ -3,18 +3,20 @@ import { Button, Icon, cx } from "@/components/studio/ui"
 import {
   type Group,
   GROUP_LABELS,
+  GROUP_MEANINGS,
   type ResultRow,
   type Sort,
   type SortKey,
   countGroups,
   filterRows,
+  riskTestText,
   sortRows,
   summaryText,
 } from "@/lib/bulk/results"
-import { isIndia, sellingCurrency } from "@/lib/costmodel/form"
+import { sellingCurrency } from "@/lib/costmodel/form"
 import type { SellingMethod } from "@/lib/costmodel/types"
 import { formatMoney } from "@/lib/studio/format"
-import { GROUP_STYLE, GroupPill } from "./parts"
+import { GROUP_STYLE, GroupPill, Message } from "./parts"
 import { ProductDialog } from "./product-dialog"
 
 const GROUPS: readonly Group[] = ["loses_money", "at_risk", "healthy", "error"]
@@ -23,27 +25,18 @@ const WORST: Sort = { key: "worst", descending: false }
 
 /** What the three labels mean for this way of selling. */
 export function RiskExplained({ method }: { method: SellingMethod }) {
-  const india = isIndia(method)
-  const terms: [Group, string][] = [
-    ["loses_money", "a loss with today's figures."],
-    ["at_risk", "no loss today, but no profit left in the risk test."],
-    ["healthy", "a profit today and in the risk test."],
-  ]
+  const terms = ["loses_money", "at_risk", "healthy"] as const
   return (
     <div className="flex flex-col gap-2 text-[13px] leading-[19px] text-ink-2">
-      <p className="max-w-[78ch]">
-        {india
-          ? "Every product is calculated twice: with your figures, and in a risk test where freight costs 50% more and the US dollar is 5% weaker against the rupee."
-          : "Every product is calculated twice: with your figures, and in a risk test where fulfilment costs 50% more. UK sales have no separate freight cost, so fulfilment is tested instead. You are paid in GBP, so there is no currency change."}
-      </p>
+      <p className="max-w-[78ch]">{riskTestText(method)}</p>
       <ul className="flex flex-col gap-1">
-        {terms.map(([group, meaning]) => {
+        {terms.map((group) => {
           const { Icon: Mark, text } = GROUP_STYLE[group]
           return (
             <li key={group} className="flex items-start gap-2">
               <Mark className={cx("mt-0.5 h-4 w-4", text)} />
               <span>
-                <span className="font-medium text-ink">{GROUP_LABELS[group]}:</span> {meaning}
+                <span className="font-medium text-ink">{GROUP_LABELS[group]}:</span> {GROUP_MEANINGS[group]}
               </span>
             </li>
           )
@@ -176,7 +169,7 @@ function ProductRow({ row, currency, onOpen }: { row: ResultRow; currency: strin
 }
 
 /** Summary first, then the table: worst first, with search, filters and sorting. */
-export function BulkResults({ rows, method, stale, onExport }: { rows: ResultRow[]; method: SellingMethod; stale: boolean; onExport: () => void }) {
+export function BulkResults({ rows, method, stale, onExcel, onCsv }: { rows: ResultRow[]; method: SellingMethod; stale: boolean; onExcel: () => Promise<void>; onCsv: () => void }) {
   const [group, setGroup] = useState<Group | "all">("all")
   const [search, setSearch] = useState("")
   const [sort, setSort] = useState<Sort>(WORST)
@@ -191,6 +184,19 @@ export function BulkResults({ rows, method, stale, onExport }: { rows: ResultRow
     table.current?.scrollIntoView({ block: "start" })
   }
   const currency = sellingCurrency(method)
+  const [creating, setCreating] = useState(false)
+  /** The results whose Excel file could not be made. New results start clean. */
+  const [failed, setFailed] = useState<ResultRow[] | null>(null)
+  const exportExcel = () => {
+    if (creating) return
+    setCreating(true)
+    onExcel()
+      .then(
+        () => setFailed(null),
+        () => setFailed(rows),
+      )
+      .finally(() => setCreating(false))
+  }
 
   const found = useMemo(() => sortRows(filterRows(rows, group, search), sort), [rows, group, search, sort])
   const pages = Math.max(1, Math.ceil(found.length / PAGE))
@@ -241,11 +247,23 @@ export function BulkResults({ rows, method, stale, onExport }: { rows: ResultRow
             </span>
           </div>
           {sort.key !== "worst" && <Button onClick={() => setSort(WORST)}>Sort worst first</Button>}
-          <Button onClick={onExport} disabled={stale}>
-            <Icon.Download />
-            Export all results
-          </Button>
+          <div role="group" aria-label="Export all results" className="flex flex-wrap gap-2">
+            <Button onClick={exportExcel} disabled={stale}>
+              <Icon.Download />
+              {creating ? "Creating the file…" : "Export to Excel"}
+            </Button>
+            <Button onClick={onCsv} disabled={stale}>
+              <Icon.Download />
+              Export to CSV
+            </Button>
+          </div>
         </div>
+        <p className="text-[12px] leading-[18px] text-ink-2">Both exports include every product, not only the ones shown.</p>
+        {failed === rows && !stale && !creating && (
+          <Message tone="stop" title="The Excel file could not be created">
+            <p>Try again. If it fails again, use Export to CSV, which has the same results.</p>
+          </Message>
+        )}
 
         {found.length === 0 ? (
           <p role="status" className="rounded-input border border-line bg-raised px-4 py-6 text-center text-[13px] text-ink-2">
