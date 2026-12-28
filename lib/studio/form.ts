@@ -17,6 +17,7 @@ import { defaultMarketFor } from "@/lib/markets"
 import { type InputKind, formatInputNumber, parseInputNumber } from "./format"
 import { type FieldNote, type NumberStyle, type TypedText, fieldState } from "./number-input"
 import { DEFAULT_QUOTE, conventionalQuote, flipQuote, invertRateText, quotePair } from "./quote"
+import type { RateOrigin } from "./rates"
 
 export const NUMERIC_FIELDS: readonly NumericField[] = [
   "productCost",
@@ -61,6 +62,8 @@ export interface StudioForm {
   base: FieldValues
   best: FieldValues
   worst: FieldValues
+  /** Where the Base exchange rate came from; missing in analyses saved before this was recorded. Never sent. */
+  rateOrigin?: RateOrigin
 }
 
 /** Address of one input: a top-level text field or `<scenario>.<field>`. */
@@ -393,6 +396,7 @@ export function changeMarket(form: StudioForm, side: "source" | "target", market
   const clearedRate = hasAny(form, ["exchangeRate"])
   const next = clearFields({ ...form, [marketKey]: market, [currencyKey]: currency }, [...moneyFields, "exchangeRate"])
   next.exchangeRateQuote = conventionalQuote(next.sourceCurrency, next.targetCurrency)
+  delete next.rateOrigin // the rate it described is cleared
   const what = [
     clearedMoney.length > 0 && `${listLabels(clearedMoney)} (entered in ${previous})`,
     clearedRate && `the ${previous} exchange rate`,
@@ -444,6 +448,11 @@ export function swapMarkets(form: StudioForm): RouteChange {
   ]
   const notice = cleared.length > 0 || hadRateOverrides ? parts.filter(Boolean).join(" ") : null
   return { form: next, notice }
+}
+
+/** Puts a new Base rate in the form, with where it came from. Best and Worst keep any rate of their own. */
+export function withRate(form: StudioForm, rate: string, rateOrigin: RateOrigin): StudioForm {
+  return { ...form, base: { ...form.base, exchangeRate: rate }, rateOrigin }
 }
 
 /** Writes every typed rate the other way round (1 / rate). Same rate, same results. */

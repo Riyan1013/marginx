@@ -43,7 +43,7 @@ adviser before results are shown to users as correct.
 
 **Out of scope for `cost-model-2.0`:**
 - other lanes;
-- reference-data lookups of duty, tax or exchange rates (every rate is typed by the user);
+- reference-data lookups of duty, tax or exchange rates (every rate is an input: typed by the user, or a reference rate the user chose to use);
 - import VAT lines (section 7.4);
 - US state sales tax amounts;
 - US merchandise processing and harbour fees;

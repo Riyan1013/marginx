@@ -34,7 +34,7 @@ The initial version will focus on reliable financial calculations and an AI assi
 - Payment processing fees
 - Additional operating costs
 - Simplified tax-related cost estimates
-- Currency conversion using a manually entered exchange rate
+- Currency conversion using an exchange rate you type, or the latest reference rate with its source and date
 - Revenue and total cost calculations
 - Net profit and profit margin
 - Break-even price
@@ -74,7 +74,7 @@ The financial calculator will continue to work when the AI service is unavailabl
 
 ## Cross-Border Scenario Studio (implemented)
 
-The first working part of MarginX. Enter one cross-border product, set a manual exchange rate, and compare **Best, Base and Worst** scenarios side by side.
+The first working part of MarginX. Enter one cross-border product, type an exchange rate or take the latest reference rate, and compare **Best, Base and Worst** scenarios side by side.
 
 What it shows, per scenario:
 
@@ -402,7 +402,9 @@ These features are not all part of the initial MVP.
 - App shell (dashboard, Studio at `/studio`, saved analyses in `localStorage`), sensitivity endpoint with tornado and FX-curve charts (38 tests), and the AI Analyst with its grounding check and Gemini/Groq adapters (117 tests, no network: mock providers and a mocked HTTP layer).
 - Backend test suite: 2102 tests passing. The protected-file guard (`tools/check_m1_guards.py`) passes.
 
-Not yet built: server-side accounts and storage, live exchange rates and tax estimates. **Supabase (PostgreSQL)** is the planned persistence layer; saved analyses stay in browser storage until then, behind one module (`lib/analyses/store.ts`) so the store can be replaced. The AI Analyst has been tested only with mocks; a live run needs a Gemini or Groq key.
+Reference exchange rates come from [Frankfurter](https://frankfurter.dev), which blends rates published by central banks. Only the backend asks for them (`GET /api/v1/rates/latest`), sending two currency codes and nothing else. It keeps them in memory for an hour, plus the last good rate in case Frankfurter cannot be reached; a restart forgets both. A rate is only used when you press **Use latest rate**.
+
+Not yet built: server-side accounts and storage, and tax estimates. **Supabase (PostgreSQL)** is the planned persistence layer; saved analyses stay in browser storage until then, behind one module (`lib/analyses/store.ts`) so the store can be replaced. The AI Analyst has been tested only with mocks; a live run needs a Gemini or Groq key.
 
 Run the checks:
 

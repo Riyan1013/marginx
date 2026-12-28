@@ -247,6 +247,8 @@ interface TextInputProps {
   className?: string
   /** Show an accent dot (value differs from Base). */
   marked?: boolean
+  /** Id of further text about this input, read after its own message. */
+  describedBy?: string
 }
 
 /** A labelled input with optional prefix/suffix adornments, helper text and inline error. */
@@ -269,6 +271,7 @@ export function TextInput({
   compact = false,
   className,
   marked = false,
+  describedBy,
 }: TextInputProps) {
   const messageId = `${id}-message`
   const message = error ?? note ?? helper
@@ -301,7 +304,7 @@ export function TextInput({
           maxLength={maxLength}
           aria-label={label ? undefined : ariaLabel}
           aria-invalid={error ? true : undefined}
-          aria-describedby={message ? messageId : undefined}
+          aria-describedby={[message && messageId, describedBy].filter(Boolean).join(" ") || undefined}
           className={cx(
             "w-full min-w-0 bg-transparent text-ink placeholder:text-ink-3 focus:outline-none",
             mono ? "font-mono text-sm tabular-nums" : "text-sm",

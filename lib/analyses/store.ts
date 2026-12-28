@@ -11,6 +11,7 @@
 import { useSyncExternalStore } from "react"
 import type { NumericField } from "@/types/studio"
 import { type FieldValues, NUMERIC_FIELDS, type StudioForm, withRouteDefaults } from "@/lib/studio/form"
+import { readOrigin } from "@/lib/studio/rates"
 
 export interface SavedAnalysis {
   id: string
@@ -58,6 +59,7 @@ function readForm(value: unknown): StudioForm | null {
   if (!base || !best || !worst) return null
   const optionalText = (text: unknown, max: number) => (typeof text === "string" ? text.slice(0, max) : undefined)
   const quote = value.exchangeRateQuote
+  const rateOrigin = readOrigin(value.rateOrigin) // older saves have none: "Rate date not recorded"
   // Markets and the quote were added later: older saves get the defaults that keep their meaning.
   return withRouteDefaults({
     productName: productName.slice(0, 120),
@@ -69,6 +71,7 @@ function readForm(value: unknown): StudioForm | null {
     base,
     best,
     worst,
+    ...(rateOrigin ? { rateOrigin } : {}),
   })
 }
 

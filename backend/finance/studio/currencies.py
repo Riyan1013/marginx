@@ -4,9 +4,8 @@ This is the financial source of truth for which currencies a request may use.
 Countries, market names and flags are presentation data and live in the
 frontend; they map onto these codes and never replace them.
 
-Rates are entered manually (there is no live FX feed), so "supported" means the
-Studio knows the currency's code, name and decimal places, not that it has a
-rate for it.
+Rates are inputs: the user types one or accepts a reference rate (finance/rates).
+"Supported" means the Studio knows the currency's code, name and decimal places.
 """
 
 from __future__ import annotations

@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react"
 import { FieldNoteText, NumberStyleControl } from "@/components/studio/number-style"
+import { RateInfo, UseLatestRateButton } from "@/components/studio/rate-info"
 import { Button, Card, Icon, SectionLabel, TextInput, cx } from "@/components/studio/ui"
 import {
   type FeeBase,
@@ -10,6 +11,7 @@ import {
   type NumericKey,
   type ResolvedFull,
   currencyKeyOf,
+  fullRateOrigin,
   hintFor,
   isIndia,
   isPercent,
@@ -21,7 +23,9 @@ import {
   moreInUse,
   returnAssumptions,
 } from "@/lib/costmodel/form"
-import type { NumberStyle } from "@/lib/studio/number-input"
+import type { RateState } from "@/lib/studio/latest-rate"
+import { type NumberStyle, readStoredNumber } from "@/lib/studio/number-input"
+import type { QuotePair } from "@/lib/studio/quote"
 import { currencySymbol } from "@/lib/studio/format"
 
 interface FullCostsFormProps {
@@ -30,6 +34,9 @@ interface FullCostsFormProps {
   errors: FullErrors
   numberStyle: NumberStyle
   busy: boolean
+  latestRate: { pair: QuotePair | null; state: RateState | null; checking: boolean; onUse: () => void }
+  /** The user took a reference rate while the box said the rate includes the fee. */
+  feeUnticked: boolean
   onNumberStyle: (style: NumberStyle, keep?: NumericKey) => void
   onNumber: (key: NumericKey, text: string) => void
   onBlur: (key: NumericKey) => void
@@ -114,9 +121,16 @@ export function FullCostsForm(props: FullCostsFormProps) {
 
   const rateField = () => (
     <div key="exchangeRate" className="flex flex-col gap-1">
-      <label htmlFor="full-exchangeRate" className="text-[13px] font-medium leading-[18px] text-ink-2">
-        Exchange rate
-      </label>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <label htmlFor="full-exchangeRate" className="text-[13px] font-medium leading-[18px] text-ink-2">
+          Exchange rate
+        </label>
+        <UseLatestRateButton
+          checking={props.latestRate.checking}
+          disabled={props.latestRate.pair === null}
+          onClick={props.latestRate.onUse}
+        />
+      </div>
       <div className="flex items-start gap-2">
         <span className="whitespace-nowrap pt-2 font-mono text-sm text-ink-2">1 {selling} =</span>
         <TextInput
@@ -134,9 +148,31 @@ export function FullCostsForm(props: FullCostsFormProps) {
             )
           }
           suffix={home}
-          helper="Typed by you; not a live rate."
+          describedBy="full-rate-info"
         />
       </div>
+      <RateInfo
+        id="full-rate-info"
+        shown={resolved.shown.exchangeRate}
+        rate={resolved.inputErrors.exchangeRate ? null : readStoredNumber(resolved.values.exchangeRate)}
+        origin={fullRateOrigin(form)}
+        pair={props.latestRate.pair}
+        state={props.latestRate.state}
+        notes={
+          form.rateOrigin?.kind !== "reference"
+            ? []
+            : form.rateIncludesMargin
+              ? ["A reference rate does not include your provider's fee. Untick the box below, or type the rate your provider gives you."]
+              : props.feeUnticked && resolved.shown.fxFeePercent.trim() === ""
+                ? ["The latest rate does not include your provider's fee, so the box below is now unticked. Enter the fee as the Currency conversion fee."]
+                : []
+        }
+        advice={
+          form.rateIncludesMargin
+            ? "Banks and marketplaces usually give a slightly worse rate; you said yours already includes that, so no fee is added."
+            : "Banks and marketplaces usually give a slightly worse rate; enter the difference as the Currency conversion fee."
+        }
+      />
       <label className="flex items-start gap-2 text-[13px] leading-[18px] text-ink-2">
         <input
           type="checkbox"

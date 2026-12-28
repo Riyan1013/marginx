@@ -18,15 +18,22 @@ import {
   changeHomeCurrency,
   changeRateIncludesMargin,
   exampleForm,
+  fullRateOrigin,
   labelFor,
   localToday,
   pinFull,
+  ratePair,
+  rateTypedToday,
   resolveFull,
   switchMethod,
+  withReferenceRate,
 } from "@/lib/costmodel/form"
 import type { FullCostsResponse, SellingMethod } from "@/lib/costmodel/types"
+import { useLatestRate } from "@/lib/studio/latest-rate"
 import type { NumberStyle } from "@/lib/studio/number-input"
-import { setNumberStyle, useNumberStyle } from "@/lib/studio/number-style"
+import { setNumberStyle, useNumberStyle, usePinBeforeStyleChange } from "@/lib/studio/number-style"
+import { storedRate } from "@/lib/studio/rates"
+import { useTakeLatest } from "@/components/studio/rate-info"
 import { ChoiceCards } from "./choice-cards"
 import { FullCostsForm } from "./full-costs-form"
 import { Assumptions, CostLines, Headline, NotYourCost, ProfitSteps, ResultBar } from "./full-costs-results"
@@ -61,12 +68,17 @@ export function useFullForm() {
   const [typed, setTyped] = useState<TypedFields>({})
   const numberStyle = useNumberStyle()
   const resolved = useMemo(() => resolveFull(form, typed, numberStyle), [form, typed, numberStyle])
-  return { form, setForm, typed, setTyped, numberStyle, resolved }
+  const ownPin = usePinBeforeStyleChange(() => {
+    const pinned = pinFull(form, typed, resolved)
+    setForm(pinned.form)
+    setTyped(pinned.typed)
+  })
+  return { form, setForm, typed, setTyped, numberStyle, resolved, ownPin }
 }
 
 /** Scenario Studio, Full costs (Preview): one product, every cost, one result. */
 export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) {
-  const { form, setForm, typed, setTyped, numberStyle, resolved } = state
+  const { form, setForm, typed, setTyped, numberStyle, resolved, ownPin } = state
   const built = useMemo(() => buildFullRequest(form, resolved), [form, resolved])
   // Recalculate only when what would be sent changes.
   const builtKey = JSON.stringify(built)
@@ -77,6 +89,10 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
   /** What the shown result was calculated from. */
   const [resultKey, setResultKey] = useState("")
   const [notice, setNotice] = useState<string | null>(null)
+  /** Taking a reference rate unticked "already includes the provider's fee". */
+  const [feeUnticked, setFeeUnticked] = useState(false)
+  // How often the whole form was replaced (example, reset): a rate asked for before that is dropped.
+  const [loads, setLoads] = useState(0)
   // Blank fields are only marked as errors once the user asks for a result.
   const [asked, setAsked] = useState(false)
   const { report } = useEngineStatus()
@@ -148,6 +164,8 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
   }
 
   const load = (next: FullForm) => {
+    setLoads((count) => count + 1)
+    setFeeUnticked(false)
     setNotice(null)
     setAsked(false)
     apply({ form: next, typed: {} })
@@ -156,7 +174,7 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
   const typeNumber = (key: NumericKey, text: string) => {
     setTyped((current) => ({ ...current, [key]: { text, editing: true } }))
     // Typing a rate is entering it today.
-    if (key === "exchangeRate") setForm((current) => ({ ...current, rateEnteredOn: localToday() }))
+    if (key === "exchangeRate") setForm((current) => rateTypedToday(current, localToday()))
     recalculate(false)
   }
 
@@ -166,12 +184,32 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
       return entry?.editing ? { ...current, [key]: { ...entry, editing: false } } : current
     })
 
+  // The latest reference rate: loaded to check a typed rate, used only when the user asks.
+  const pair = ratePair(form)
+  const latestRate = useLatestRate(pair)
+  const { checking, take } = useTakeLatest(
+    pair,
+    JSON.stringify([loads, pair, form.method, form.rateIncludesMargin, typed.exchangeRate?.text, form.text.exchangeRate]),
+    (latest) => {
+      setFeeUnticked(form.rateIncludesMargin)
+      setForm((current) =>
+        withReferenceRate(current, storedRate(latest), { kind: "reference", source: latest.source, date: latest.rateDate }),
+      )
+      setTyped((current) => {
+        const next = { ...current }
+        delete next.exchangeRate
+        return next
+      })
+      recalculate(true)
+    },
+  )
+
   const changeNumberStyle = (style: NumberStyle, keep?: NumericKey) => {
     if (style === numberStyle) return
     const pinned = pinFull(form, typed, resolved, keep)
     setForm(pinned.form)
     setTyped(pinned.typed)
-    setNumberStyle(style)
+    setNumberStyle(style, ownPin)
   }
 
   const method = form.method
@@ -235,6 +273,8 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
               errors={errors}
               numberStyle={numberStyle}
               busy={pending}
+              latestRate={{ pair, state: latestRate, checking, onUse: take }}
+              feeUnticked={feeUnticked}
               onNumberStyle={changeNumberStyle}
               onNumber={typeNumber}
               onBlur={blurNumber}
@@ -293,7 +333,7 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
                     <CostLines data={result} />
                     <div className="flex flex-col gap-5">
                       <NotYourCost data={result} />
-                      <Assumptions data={result} />
+                      <Assumptions data={result} rateOrigin={pair && fullRateOrigin(form)} />
                     </div>
                   </div>
                 </div>

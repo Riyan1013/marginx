@@ -3,9 +3,11 @@ import type { CurrencySupport } from "@/lib/studio/currencies"
 import { currencySymbol, formatRate } from "@/lib/studio/format"
 import type { FieldErrors, FieldPath, NumericPath, ResolvedForm, StudioForm } from "@/lib/studio/form"
 import { type NumberStyle, toStyle } from "@/lib/studio/number-input"
-import { quotePair } from "@/lib/studio/quote"
+import type { RateState } from "@/lib/studio/latest-rate"
+import { type QuotePair, quotePair } from "@/lib/studio/quote"
 import { MarketSelect } from "./market-select"
 import { FieldNoteText, NumberStyleControl } from "./number-style"
+import { RateInfo, UseLatestRateButton } from "./rate-info"
 import { Button, Card, Icon, SectionLabel, TextInput } from "./ui"
 
 interface InputPanelProps {
@@ -13,6 +15,8 @@ interface InputPanelProps {
   form: StudioForm
   /** The Base exchange rate as a number, when it is valid (for the reverse-rate helper). */
   rateValue: number | null
+  /** The latest reference rate for the pair on screen; `pair` is null when there is none to ask for. */
+  latestRate: { pair: QuotePair | null; state: RateState | null; checking: boolean; onUse: () => void }
   notes: ResolvedForm["notes"]
   numberStyle: NumberStyle
   /** `keep`: the field whose note asked for the switch, the only one read again. */
@@ -32,6 +36,7 @@ interface InputPanelProps {
 export function InputPanel({
   form,
   rateValue,
+  latestRate,
   notes,
   numberStyle,
   onNumberStyle,
@@ -60,6 +65,7 @@ export function InputPanel({
     return note ? <FieldNoteText note={note} onStyle={(style) => onNumberStyle(style, path)} /> : undefined
   }
   const rateNote = noteFor("base.exchangeRate")
+  const ownRates = (["best", "worst"] as const).some((scenario) => form[scenario].exchangeRate.trim() !== "")
 
   const base = (field: NumericField, props: { label: string; prefix?: string; suffix?: string; helper?: string }) => {
     const path: FieldPath = `base.${field}`
@@ -145,22 +151,29 @@ export function InputPanel({
           </div>
 
           <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <label
                 htmlFor="input-base.exchangeRate"
                 className="text-[13px] font-medium leading-[18px] text-ink-2"
               >
                 Exchange rate
               </label>
-              <button
-                type="button"
-                onClick={onFlipQuote}
-                title={`Write the rate as 1 ${rateQuoted} = … ${rateBase}`}
-                className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <Icon.Swap className="h-3.5 w-3.5" />
-                Write as 1 {rateQuoted}
-              </button>
+              <div className="flex items-center gap-1">
+                <UseLatestRateButton
+                  checking={latestRate.checking}
+                  disabled={latestRate.pair === null}
+                  onClick={latestRate.onUse}
+                />
+                <button
+                  type="button"
+                  onClick={onFlipQuote}
+                  title={`Write the rate as 1 ${rateQuoted} = … ${rateBase}`}
+                  className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <Icon.Swap className="h-3.5 w-3.5" />
+                  Write as 1 {rateQuoted}
+                </button>
+              </div>
             </div>
             <div className="flex items-start gap-2">
               <span className="whitespace-nowrap pt-2 font-mono text-sm text-ink-2">1 {rateBase} =</span>
@@ -182,9 +195,24 @@ export function InputPanel({
                   )
                 }
                 suffix={rateQuoted}
-                helper={`${reverse}Manual entry.`}
+                helper={reverse.trim() || undefined}
+                describedBy="rate-info"
               />
             </div>
+            <RateInfo
+              id="rate-info"
+              shown={form.base.exchangeRate}
+              rate={rateValue}
+              origin={form.rateOrigin}
+              pair={latestRate.pair}
+              state={latestRate.state}
+              notes={
+                form.rateOrigin?.kind === "reference" && ownRates
+                  ? ["Best or Worst still uses a rate of its own. Check it under Scenario assumptions."]
+                  : []
+              }
+              advice="Banks and marketplaces usually give a slightly worse rate than a reference rate."
+            />
           </div>
         </div>
 
