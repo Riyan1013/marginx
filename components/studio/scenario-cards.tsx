@@ -1,7 +1,7 @@
 import { SCENARIO_KEYS, type ScenarioKey, type StudioAnalysisResponse } from "@/types/studio"
 import { formatMoney, formatPercent, formatRate } from "@/lib/studio/format"
 import { SCENARIO_META } from "./scenario-meta"
-import { STATUS_FILL, STATUS_TEXT, StatusPill, cx } from "./ui"
+import { FadeOnChange, STATUS_FILL, STATUS_TEXT, StatusPill, cx } from "./ui"
 
 interface ScenarioCardsProps {
   result: StudioAnalysisResponse
@@ -63,7 +63,7 @@ export function ScenarioCards({ result, selected, onSelect }: ScenarioCardsProps
                   scenario.status === "LOSS" ? "text-loss" : "text-ink",
                 )}
               >
-                {money(scenario.netProfit)}
+                <FadeOnChange>{money(scenario.netProfit)}</FadeOnChange>
               </span>
             </div>
 

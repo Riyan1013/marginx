@@ -55,12 +55,18 @@ function barMessage(chosen: boolean, status: Status, showResult: boolean): strin
   return "Fill in your figures"
 }
 
-/** Scenario Studio, Full costs (Preview): one product, every cost, one result. */
-export function FullCosts() {
+/** What is typed in Full costs. Held above the screen, because the list of counted costs reads it too. */
+export function useFullForm() {
   const [form, setForm] = useState<FullForm>(() => blankForm(null))
   const [typed, setTyped] = useState<TypedFields>({})
   const numberStyle = useNumberStyle()
   const resolved = useMemo(() => resolveFull(form, typed, numberStyle), [form, typed, numberStyle])
+  return { form, setForm, typed, setTyped, numberStyle, resolved }
+}
+
+/** Scenario Studio, Full costs (Preview): one product, every cost, one result. */
+export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) {
+  const { form, setForm, typed, setTyped, numberStyle, resolved } = state
   const built = useMemo(() => buildFullRequest(form, resolved), [form, resolved])
   // Recalculate only when what would be sent changes.
   const builtKey = JSON.stringify(built)

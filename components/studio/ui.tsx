@@ -376,6 +376,15 @@ export function SegmentedControl<T extends string>({
   )
 }
 
+/** A figure that fades in briefly when it changes. The new value is there at once: never an in-between number. */
+export function FadeOnChange({ children }: { children: string }) {
+  return (
+    <span key={children} className="transition-opacity duration-200 ease-out starting:opacity-20 motion-reduce:transition-none">
+      {children}
+    </span>
+  )
+}
+
 // ---------------------------------------------------------------- status
 
 const STATUS_STYLE: Record<

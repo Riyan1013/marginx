@@ -1,15 +1,10 @@
 "use client"
 
 import { type ReactNode, useState } from "react"
-import { ChoiceCards } from "./choice-cards"
-import { FullCosts } from "./full-costs"
-
-type Mode = "quick" | "full"
-
-const MODES = [
-  { value: "quick", label: "Quick estimate", detail: "Product, shipping, other costs and percentage fees, in three scenarios." },
-  { value: "full", label: "Full costs (Preview)", detail: "Adds tax, duty, conversion fees and returns, for two trade routes." },
-] as const
+import { cx } from "@/components/studio/ui"
+import { type EstimateMode, QUICK_COVERAGE, fullCoverage } from "@/lib/costmodel/coverage"
+import { FullCosts, useFullForm } from "./full-costs"
+import { ModeSwitch } from "./mode-switch"
 
 /**
  * The choice between today's Studio and the Full costs preview (only rendered
@@ -18,34 +13,57 @@ const MODES = [
  */
 export function StudioModes({ analysisKey, children }: { analysisKey: string; children: ReactNode }) {
   // Opening another analysis always lands on the Quick estimate, which shows it.
-  const [choice, setChoice] = useState<{ mode: Mode; key: string }>({ mode: "quick", key: analysisKey })
+  const [choice, setChoice] = useState<{ mode: EstimateMode; key: string }>({ mode: "quick", key: analysisKey })
   const mode = choice.key === analysisKey ? choice.mode : "quick"
   const [fullOpened, setFullOpened] = useState(false)
+  const full = useFullForm()
 
   return (
     <>
       <div className="border-b border-line bg-surface px-4 py-4 sm:px-6">
         <div className="mx-auto w-full max-w-screen-2xl">
-          <ChoiceCards
-            legend="How detailed should the estimate be?"
-            hideLegend
-            name="studio-mode"
-            options={MODES}
+          <ModeSwitch
             value={mode}
+            coverage={mode === "quick" ? QUICK_COVERAGE : fullCoverage(full.form, full.resolved.values)}
             onChange={(next) => {
               setChoice({ mode: next, key: analysisKey })
               if (next === "full") setFullOpened(true)
             }}
-            columns="sm:grid-cols-2"
           />
         </div>
       </div>
-      <div hidden={mode !== "quick"}>{children}</div>
-      {fullOpened && (
-        <div hidden={mode !== "full"}>
-          <FullCosts />
-        </div>
-      )}
+      <div className="relative">
+        <View active={mode === "quick"} animated={fullOpened}>
+          {children}
+        </View>
+        {fullOpened && (
+          <View active={mode === "full"} animated>
+            <FullCosts state={full} />
+          </View>
+        )}
+      </div>
     </>
+  )
+}
+
+/**
+ * One of the two views. The new one is in place at once and fades in, moving up
+ * a little; the old one fades out on top of it, outside the layout, and is then
+ * hidden. All of it is CSS transitions, so a quick change of mind reverses them.
+ */
+function View({ active, animated, children }: { active: boolean; animated: boolean; children: ReactNode }) {
+  return (
+    <div
+      hidden={!active}
+      inert={!active}
+      className={cx(
+        animated && "transition-discrete motion-reduce:transition-none",
+        animated && active && "transition-[opacity,translate] duration-250 ease-out starting:translate-y-2 starting:opacity-0",
+        animated && !active && "transition-[opacity,display] duration-150 ease-out",
+        !active && "pointer-events-none absolute inset-x-0 top-0 opacity-0",
+      )}
+    >
+      {children}
+    </div>
   )
 }
