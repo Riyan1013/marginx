@@ -13,7 +13,7 @@ import { PageHeader } from "@/components/shell/app-shell"
 import { useEngineStatus } from "@/components/shell/engine-status"
 import { useTakeLatest } from "@/components/studio/rate-info"
 import { Button, Icon } from "@/components/studio/ui"
-import { type RunEnd, runBulk } from "@/lib/bulk/api"
+import { type RunEnd, runBulk, type WaitReason } from "@/lib/bulk/api"
 import { sharedKeysFor } from "@/lib/bulk/columns"
 import { type Separator, decodeCsv } from "@/lib/bulk/csv"
 import { type Product, openFile, readRows } from "@/lib/bulk/read"
@@ -65,7 +65,7 @@ interface Run {
   answers: Map<number, BulkAnswer>
   answered: number
   end: Exclude<RunEnd, "done" | "aborted"> | "cancelled" | null
-  waitSeconds: number | null
+  waiting: { seconds: number; reason: WaitReason } | null
 }
 
 const SLOW_AFTER_MS = 5_000
@@ -73,7 +73,7 @@ const keyOf = (method: SellingMethod | null, products: readonly Product[]) => me
 
 const STOPPED: Record<NonNullable<Run["end"]>, string> = {
   cancelled: "You cancelled it.",
-  unreachable: "The server did not answer. It may be waking up, or you may be offline.",
+  unreachable: "The server did not answer or had a problem. It may be waking up or busy, or you may be offline.",
   off: "Bulk check is not available on the server right now. Your file is still here.",
   refused: "The server did not accept this file's figures. Check the first rows above, then try again.",
 }
@@ -89,7 +89,7 @@ export default function BulkCheck() {
   const [chosenStyle, setChosenStyle] = useState<NumberStyle | null>(null)
   const [run, setRun] = useState<Run | null>(null)
   const [finished, setFinished] = useState<Finished | null>(null)
-  const [slow, setSlow] = useState(false)
+  const [slow, setSlow] = useState<"waking" | "busy" | null>(null)
   const controller = useRef<AbortController | null>(null)
   const fileCount = useRef(0)
   const controls = useRef<HTMLDivElement>(null)
@@ -132,7 +132,7 @@ export default function BulkCheck() {
   const cancel = () => {
     controller.current?.abort()
     controller.current = null
-    setRun((current) => current && (current.answers.size > 0 ? { ...current, answered: current.answers.size, waitSeconds: null, end: "cancelled" } : null))
+    setRun((current) => current && (current.answers.size > 0 ? { ...current, answered: current.answers.size, waiting: null, end: "cancelled" } : null))
   }
 
   const chooseMethod = (next: SellingMethod) => {
@@ -164,22 +164,22 @@ export default function BulkCheck() {
     controller.current?.abort()
     const own = new AbortController()
     controller.current = own
-    const started: Run = { key: runKey, total: ready, answers, answered: answers.size, end: null, waitSeconds: null }
+    const started: Run = { key: runKey, total: ready, answers, answered: answers.size, end: null, waiting: null }
     setRun(started)
-    setSlow(false)
-    let slowTimer = window.setTimeout(() => setSlow(true), SLOW_AFTER_MS)
+    setSlow(null)
+    let slowTimer = window.setTimeout(() => setSlow("waking"), SLOW_AFTER_MS)
     const end = await runBulk(method, products, answers, {
       signal: own.signal,
       onProgress: (answered) => {
         window.clearTimeout(slowTimer)
-        slowTimer = window.setTimeout(() => setSlow(true), SLOW_AFTER_MS)
-        setSlow(false)
+        slowTimer = window.setTimeout(() => setSlow("busy"), SLOW_AFTER_MS) // it has answered, so it is awake
+        setSlow(null)
         setRun({ ...started, answered })
       },
-      onWait: (waitSeconds) => {
+      onWait: (seconds, reason) => {
         window.clearTimeout(slowTimer)
-        setSlow(false)
-        setRun({ ...started, answered: answers.size, waitSeconds })
+        setSlow(null)
+        setRun({ ...started, answered: answers.size, waiting: { seconds, reason } })
       },
     })
     window.clearTimeout(slowTimer)
@@ -299,10 +299,11 @@ export default function BulkCheck() {
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-3">
                       <p role="status" className="text-sm">
-                        {run.waitSeconds !== null
-                          ? `Many products were checked in a short time. Continuing in about ${run.waitSeconds} seconds.`
-                          : `Calculating. ${run.answered} of ${run.total} products done.`}
-                        {slow && " The server may be waking up, which can take a minute."}
+                        {`${run.waiting ? "Waiting" : "Calculating"}. ${run.answered} of ${run.total} products done.`}
+                        {run.waiting &&
+                          ` ${run.waiting.reason === "limit" ? "Many products were checked in a short time." : "The server is busy with other checks."} Continuing in about ${run.waiting.seconds} seconds.`}
+                        {slow === "waking" && " The server may be waking up, which can take a minute."}
+                        {slow === "busy" && " The server is busy, so this takes longer than usual."}
                       </p>
                       <Button onClick={cancel}>Cancel</Button>
                     </div>

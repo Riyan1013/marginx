@@ -14,7 +14,7 @@ from pydantic.alias_generators import to_camel
 
 from ..schemas import SellingMethod
 
-MAX_ROWS = 100
+MAX_ROWS = 50
 
 Status = Literal["PROFITABLE", "BREAK_EVEN", "LOSS"]
 Risk = Literal["loses_money", "at_risk", "healthy"]

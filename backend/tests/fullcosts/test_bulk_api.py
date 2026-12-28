@@ -1,6 +1,7 @@
 """POST /api/v1/cost-model/bulk: the same results as the single route, the risk
 labels, row errors, and the route's own limits."""
 
+import asyncio
 import json
 import random
 import threading
@@ -100,7 +101,7 @@ def test_bulk_equals_single_for_generated_products(client, method):
     """150 products each, 600 in all: result and risk test against separate single calls."""
     rng = random.Random(f"bulk {method}")
     products = [generated(method, rng) for _ in range(150)]
-    rows = rows_of(client, method, products[:MAX_ROWS]) + rows_of(client, method, products[MAX_ROWS:])
+    rows = [row for n in range(0, len(products), MAX_ROWS) for row in rows_of(client, method, products[n : n + MAX_ROWS])]
     seen = set()
     for values, row in zip(products, rows, strict=True):
         def single(changed):
@@ -249,7 +250,7 @@ def test_batch_limits(client):
 
 
 def test_body_size_is_limited_with_and_without_a_length(client):
-    huge = json.dumps({"sellingMethod": "IN_US_DAP", "rows": [{"row": 1, "values": {"price": "9" * 300_000}}]}).encode()
+    huge = json.dumps({"sellingMethod": "IN_US_DAP", "rows": [{"row": 1, "values": {"price": "9" * (routes.MAX_BODY_BYTES + 1)}}]}).encode()
     assert client.post(URL, content=huge).status_code == 413
     assert client.post(URL, content=(huge[n : n + 50_000] for n in range(0, len(huge), 50_000))).status_code == 413
     # The fullest batch the page can send fits.
@@ -271,6 +272,58 @@ def test_bulk_has_its_own_rate_limit(client, monkeypatch):
 def test_a_full_file_fits_well_inside_the_limit():
     batches = 500 // MAX_ROWS
     assert all(rule.limit >= 5 * batches for rules in BULK_RULES.values() for rule in rules)
+
+
+def test_only_so_many_batches_run_at_once(client, monkeypatch):
+    monkeypatch.setenv("MARGINX_PROXY_SECRET", "test-only")
+    headers = {"x-marginx-proxy-secret": "test-only", "x-marginx-client-ip": "203.0.113.7"}
+    body = {"sellingMethod": "IN_US_DAP", "rows": [{"row": 1, "values": DAP}]}
+    post = lambda: client.post(URL, json=body, headers=headers)
+    monkeypatch.setitem(routes._running, "ip:203.0.113.7", routes.MAX_PER_VISITOR)
+    refused = post()
+    assert (refused.status_code, refused.headers["retry-after"]) == (429, "5")
+    assert "limit" not in refused.json()  # how the page tells "busy" from this visitor's own limit
+    monkeypatch.setitem(routes._running, "ip:203.0.113.7", routes.MAX_PER_VISITOR - 1)
+    assert post().status_code == 200
+    monkeypatch.setitem(routes._running, "ip:198.51.100.1", routes.MAX_AT_ONCE - 1)
+    assert post().status_code == 429
+    monkeypatch.delitem(routes._running, "ip:198.51.100.1")
+    assert post().status_code == 200
+    assert routes._running == {"ip:203.0.113.7": 1}  # every finished batch gave its place back
+
+
+def test_a_batch_past_the_deadline_stops(client, monkeypatch):
+    monkeypatch.setattr(routes, "DEADLINE_SECONDS", -1)
+    assert send(client, "IN_US_DAP", [DAP]).status_code == 503
+    assert not routes._running
+
+
+def test_a_batch_stops_when_its_visitor_leaves(monkeypatch):
+    """Through the whole app and its middleware, as a real server calls it."""
+    calculated = []
+    real = routes._check_slice
+    monkeypatch.setattr(routes, "_check_slice", lambda *a: (calculated.append(1), time.sleep(0.05), real(*a))[2])
+    body = json.dumps({"sellingMethod": "IN_US_DAP", "rows": [{"row": n, "values": DAP} for n in range(1, MAX_ROWS + 1)]}).encode()
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http", "path": URL,
+             "raw_path": URL.encode(), "query_string": b"", "root_path": "", "headers": [], "client": ("203.0.113.9", 1), "server": ("test", 80)}
+
+    async def visit():
+        messages = iter([{"type": "http.request", "body": body, "more_body": False}])
+
+        async def receive():
+            for message in messages:
+                return message
+            await asyncio.sleep(0.12)
+            return {"type": "http.disconnect"}
+
+        async def ignore(message):
+            pass
+
+        await app(scope, receive, ignore)
+
+    asyncio.run(visit())
+    assert 1 <= len(calculated) < MAX_ROWS / routes.SLICE
+    assert not routes._running
 
 
 def test_bulk_counters_do_not_grow_without_end(monkeypatch):

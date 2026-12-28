@@ -17,7 +17,7 @@ All backend commands run from `backend/` with the venv: `.\.venv\Scripts\python.
 - **M1-2 (`errors`) and `costlines`:** packages present in `finance/calc/` with tests (owner's work; not yet committed). Confirm their milestone status with the owner before building on them.
 - **Scenario Studio: implemented** (branch `feature/scenario-studio`, not yet committed). Backend `finance/studio/` plus `POST /api/v1/studio/analysis`, and the Next.js dashboard (`components/studio/`, `lib/studio/`, `types/studio.ts`).
 - **Plan B (not yet committed):** app shell + dashboard, Studio moved to `/studio`, saved analyses (`localStorage`, inputs only), `POST /api/v1/studio/sensitivity` + tornado/FX-curve charts, AI Analyst (`finance/analyst/`, `GET /api/v1/analyst/status`, `POST /api/v1/analyst/explain`).
-- Full suite: **2102 passed, 1 warning** (httpx/starlette deprecation): 79 legacy, 1774 `tests/calc/`, 132 `tests/studio/`, 117 `tests/analyst/`. Guard script OK. `pnpm lint` and `pnpm build` clean.
+- Full suite: **6691 passed** on Python 3.14.10: 5810 `tests/calc/`, 881 the rest. Guard script OK. `pnpm lint` and `pnpm build` clean.
 - **Bulk check:** `/bulk` (`components/bulk/`, `lib/bulk/`) and `POST /api/v1/cost-model/bulk` (`backend/finance/fullcosts/bulk/`). It only calls the Full costs evaluator; its rate group is "bulk" in `finance/safety/limits.py`.
 - AI Analyst verified only with mocks (no `GEMINI_API_KEY` / `GROQ_API_KEY` yet). Not started: server-side persistence (Supabase/PostgreSQL planned). Reference exchange rates: `backend/finance/rates/` (Frankfurter; tests must mock it).
 

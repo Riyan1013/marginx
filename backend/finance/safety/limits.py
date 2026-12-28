@@ -10,11 +10,12 @@ about 300 requests a minute, so:
     direct             600 per minute, all direct callers together
     shared             6,000 per minute (one Vercel address may carry many visitors)
 
-Bulk check. One request carries up to 100 products and calculates each twice,
+Bulk check. One request carries up to 50 products and calculates each twice,
 so it has its own, much lower limit and never uses up the Studio one:
-    visitor            30 per minute (six full files of 500 products)
+    visitor            60 per minute (six full files of 500 products)
     direct             the same, for all direct callers together
-    shared             300 per minute
+    shared             600 per minute
+The route itself also limits how many batches run at the same time.
 
 AI Analyst (explain). Each request can call Gemini twice (one grounding
 correction) and then Groq, so these are strict:
@@ -105,10 +106,11 @@ STUDIO_RULES = {
     "direct": (Rule("visitor", 600, MINUTE, STUDIO_MESSAGE),),
     "shared": (Rule("visitor", 6000, MINUTE, STUDIO_MESSAGE),),
 }
+#: A full file is 500 products in 10 requests, so 60 is six full files a minute.
 BULK_RULES = {
-    "visitor": (Rule("visitor", 30, MINUTE, BULK_MESSAGE),),
-    "direct": (Rule("visitor", 30, MINUTE, BULK_MESSAGE),),
-    "shared": (Rule("visitor", 300, MINUTE, BULK_MESSAGE),),
+    "visitor": (Rule("visitor", 60, MINUTE, BULK_MESSAGE),),
+    "direct": (Rule("visitor", 60, MINUTE, BULK_MESSAGE),),
+    "shared": (Rule("visitor", 600, MINUTE, BULK_MESSAGE),),
 }
 AI_GLOBAL_HOUR = Rule("global", 40, HOUR, AI_GLOBAL_HOUR_MESSAGE)
 AI_GLOBAL = Rule("global", 200, DAY, AI_GLOBAL_DAY_MESSAGE)
