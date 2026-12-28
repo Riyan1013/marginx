@@ -322,6 +322,7 @@ function MobileHeader({ pathname }: { pathname: string }) {
         <EngineIndicator compact />
       </div>
       <nav aria-label="Main" className="flex gap-1 rounded-xl border border-line bg-canvas/60 p-1">
+        {/* Below 400 px the four links do not fit side by side with their icons: the icon goes on top. */}
         {NAV.map(({ href, short, icon: NavIcon, special }) => {
           const active = isActive(pathname, href)
           return (
@@ -330,7 +331,8 @@ function MobileHeader({ pathname }: { pathname: string }) {
               href={href}
               aria-current={active ? "page" : undefined}
               className={cx(
-                "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 py-2 text-[13px] font-medium transition-colors duration-150",
+                "flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-1.5 text-xs font-medium transition-colors duration-150",
+                "min-[400px]:min-w-auto min-[400px]:flex-row min-[400px]:gap-1.5 min-[400px]:px-1.5 min-[400px]:py-2 min-[400px]:text-[13px]",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
                 active
                   ? special
