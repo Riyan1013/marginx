@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { Card, Icon, STATUS_TEXT, StatusPill, cx } from "@/components/studio/ui"
+import { type CSSProperties, useState } from "react"
+import { Card, FadeOnChange, Icon, STATUS_TEXT, StatusPill, cx } from "@/components/studio/ui"
 import { NOTICE, longDate, sellingCurrency } from "@/lib/costmodel/form"
 import type { FullCostsResponse, Step } from "@/lib/costmodel/types"
 import { formatMoney } from "@/lib/studio/format"
@@ -42,7 +42,7 @@ export function ResultBar({ data, message, stale }: { data: FullCostsResponse | 
                 data-main-profit
                 className={cx("break-all font-mono text-xl font-semibold leading-7 tabular-nums sm:text-2xl", STATUS_TEXT[data.result.status])}
               >
-                {show(data.result.profit, data.sellingCurrency)}
+                <FadeOnChange>{show(data.result.profit, data.sellingCurrency)}</FadeOnChange>
               </span>
               <span className="max-sm:sr-only">
                 <StatusPill status={data.result.status} />
@@ -106,6 +106,34 @@ function stepColour(step: Step, status: FullCostsResponse["result"]["status"]): 
   return Number(step.amount) < 0 ? "bg-viz-2" : "bg-viz-1"
 }
 
+/** Share of the track a bar always fills, so a tiny step still shows as a sliver. */
+const SLIVER = 0.6
+const REVEAL_STAGGER_MS = 60
+
+/**
+ * One bar, placed with a transform only. It grows from where the step starts
+ * the first time it is drawn, and slides when its value changes. `left`,
+ * `width` and `from` are percentages of the track.
+ */
+function StepBar({ left, width, from, delay, colour, onDrawn }: { left: number; width: number; from: number; delay: number; colour: string; onDrawn: () => void }) {
+  const [drawn, setDrawn] = useState(false)
+  const size = Math.max(width, SLIVER)
+  return (
+    <span
+      onTransitionEnd={() => {
+        setDrawn(true)
+        onDrawn()
+      }}
+      className={cx("step-bar absolute inset-0", !drawn && "step-bar-first", colour)}
+      style={{
+        transform: `translateX(${Math.min(left, 100 - size)}%) scaleX(${size / 100})`,
+        transitionDelay: drawn ? "0ms" : `${delay}ms`,
+        "--bar-from": `${from}%`,
+      } as CSSProperties}
+    />
+  )
+}
+
 /**
  * "Where your profit goes": from the quick estimate to the profit after full costs, one
  * bar per missing cost. Every amount and running total comes from the backend;
@@ -113,6 +141,8 @@ function stepColour(step: Step, status: FullCostsResponse["result"]["status"]): 
  */
 export function ProfitSteps({ data }: { data: FullCostsResponse }) {
   const { steps, sellingCurrency: selling, result } = data
+  // Bars follow one another only when the chart first appears, not when a step is added later.
+  const [revealed, setRevealed] = useState(false)
   const totals = [0, ...steps.map((step) => Number(step.after))]
   const low = Math.min(...totals)
   const high = Math.max(...totals)
@@ -150,13 +180,18 @@ export function ProfitSteps({ data }: { data: FullCostsResponse }) {
                   {!total && <span className="text-[12px] leading-[17px] text-ink-3">leaves {show(step.after, selling)}</span>}
                 </span>
               </div>
-              <div className="relative h-3 rounded-[4px] bg-raised" aria-hidden="true">
-                {/* The bar never vanishes: a tiny step still shows as a sliver. */}
-                <span
-                  className={cx("absolute inset-y-0 min-w-[2px] rounded-[3px]", stepColour(step, result.status))}
-                  style={{ left: `${left}%`, width: `${width}%` }}
-                />
-                {low < 0 && <span className="absolute -inset-y-1 w-px bg-ink-2" style={{ left: `${position(0)}%` }} />}
+              <div className="relative h-3" aria-hidden="true">
+                <div className="absolute inset-0 overflow-hidden rounded-[4px] bg-raised">
+                  <StepBar
+                    left={left}
+                    width={width}
+                    from={position(before)}
+                    delay={revealed ? 0 : index * REVEAL_STAGGER_MS}
+                    colour={stepColour(step, result.status)}
+                    onDrawn={() => step.kind === "end" && setRevealed(true)}
+                  />
+                </div>
+                {low < 0 && <span className="absolute -inset-y-1 w-px bg-ink-2 transition-[left] duration-300 motion-reduce:transition-none" style={{ left: `${position(0)}%` }} />}
               </div>
             </li>
           )

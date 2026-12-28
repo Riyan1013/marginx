@@ -1,0 +1,182 @@
+/* The Quick estimate / Full costs switch and the mascot living in it. */
+
+/* ---------------------------------------------------------------- the pill */
+
+/* Registered, so each edge of the pill can move at its own speed. */
+@property --pill-left {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 4px;
+}
+
+@property --pill-right {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 4px;
+}
+
+/*
+ * A second copy of the switch, light with dark labels, of which only the pill
+ * shows. The labels change colour exactly at the pill's edge, so they can be
+ * read at every moment.
+ */
+.pill {
+  clip-path: inset(4px var(--pill-right) 4px var(--pill-left) round 999px);
+  --front: 200ms cubic-bezier(0.2, 0.6, 0.3, 1);
+  --back: 420ms cubic-bezier(0.6, 0, 0.2, 1);
+}
+
+.pill[data-mode="quick"] {
+  --pill-left: 4px;
+  --pill-right: 50%;
+  background-color: #f7f9fd;
+  transition:
+    --pill-left var(--front),
+    --pill-right var(--back),
+    background-color 420ms ease-out;
+}
+
+.pill[data-mode="full"] {
+  --pill-left: 50%;
+  --pill-right: 4px;
+  background-color: #a9c4f8; /* the accent, softened: dark text on it is over 10:1 */
+  transition:
+    --pill-right var(--front),
+    --pill-left var(--back),
+    background-color 420ms ease-out;
+}
+
+/* ---------------------------------------------------------------- one side */
+
+/* His seat, then the label. Both sides keep the seat free, so labels never move. */
+.side,
+.along {
+  --size: 34px;
+  --edge: 14px;
+}
+
+.side {
+  padding-left: calc(var(--edge) + var(--size) + 8px);
+}
+
+@media (max-width: 399px) {
+  .side,
+  .along {
+    --edge: 10px;
+  }
+}
+
+@media (max-width: 359px) {
+  .side,
+  .along {
+    --size: 30px;
+    --edge: 8px;
+  }
+
+  .side {
+    padding-left: calc(var(--edge) + var(--size) + 6px);
+    font-size: 12px;
+  }
+}
+
+/* ---------------------------------------------------------------- the mascot */
+
+/* As wide as one side: moving by 100% is exactly from one seat to the other. */
+.along {
+  position: absolute;
+  inset-block: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  display: flex;
+  align-items: center;
+  padding-left: var(--edge);
+  pointer-events: none;
+}
+
+.seat,
+.turn,
+.squash,
+.face {
+  display: block;
+  width: var(--size);
+  height: var(--size);
+}
+
+.squash {
+  transform-origin: 50% 100%;
+}
+
+.face {
+  overflow: visible;
+}
+
+.eye,
+.pupil,
+.lid {
+  transition: scale 200ms ease-out, translate 160ms ease-out;
+}
+
+.lid {
+  transition-duration: 220ms;
+}
+
+/* Wide open, once he has landed. */
+.face[data-mode="full"] :is(.eye, .lid) {
+  transition-delay: calc(var(--land, 0) * 1ms - 60ms);
+}
+
+.face[data-mode="full"] .eye {
+  scale: 1.1;
+}
+
+.face[data-mode="full"] .lid {
+  translate: 0 -8.4px;
+}
+
+/* Half closed. */
+.face[data-mode="quick"] .lid {
+  translate: 0 -4px;
+}
+
+.pupil {
+  translate: var(--look-x, 0) var(--look-y, 0);
+}
+
+.face[data-mode="quick"] .pupil {
+  translate: 0 0.5px;
+}
+
+/* ---------------------------------------------------------------- the line */
+
+.line {
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.line[data-mode="full"] {
+  opacity: 1;
+}
+
+.spark {
+  display: block;
+  width: 45%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #22c7b8 55%, #4ade80);
+  translate: -101% 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill[data-mode],
+  .eye,
+  .pupil,
+  .lid,
+  .line {
+    transition: none;
+  }
+
+  .spark {
+    display: none;
+  }
+}

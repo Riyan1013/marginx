@@ -8,7 +8,6 @@ export function ChoiceCards<T extends string>({
   value,
   onChange,
   columns,
-  hideLegend = false,
 }: {
   legend: string
   name: string
@@ -17,11 +16,10 @@ export function ChoiceCards<T extends string>({
   onChange: (value: T) => void
   /** Tailwind grid columns, e.g. "sm:grid-cols-2". */
   columns?: string
-  hideLegend?: boolean
 }) {
   return (
     <fieldset className="min-w-0">
-      <legend className={hideLegend ? "sr-only" : "mb-3 text-base font-semibold tracking-[-0.01em]"}>{legend}</legend>
+      <legend className="mb-3 text-base font-semibold tracking-[-0.01em]">{legend}</legend>
       <div className={cx("grid grid-cols-1 gap-3", columns)}>
         {options.map((option) => {
           const active = option.value === value
