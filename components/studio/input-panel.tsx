@@ -4,8 +4,10 @@ import { currencySymbol, formatRate } from "@/lib/studio/format"
 import type { FieldErrors, FieldPath, NumericPath, ResolvedForm, StudioForm } from "@/lib/studio/form"
 import { type NumberStyle, toStyle } from "@/lib/studio/number-input"
 import type { RateState } from "@/lib/studio/latest-rate"
+import type { MoveOffer, RateChange } from "@/lib/studio/move-rates"
 import { type QuotePair, quotePair } from "@/lib/studio/quote"
 import { MarketSelect } from "./market-select"
+import { MoveRatesPanel, RateChangeUndo } from "./move-rates-panel"
 import { FieldNoteText, NumberStyleControl } from "./number-style"
 import { RateInfo, UseLatestRateButton } from "./rate-info"
 import { Button, Card, Icon, SectionLabel, TextInput } from "./ui"
@@ -16,7 +18,19 @@ interface InputPanelProps {
   /** The Base exchange rate as a number, when it is valid (for the reverse-rate helper). */
   rateValue: number | null
   /** The latest reference rate for the pair on screen; `pair` is null when there is none to ask for. */
-  latestRate: { pair: QuotePair | null; state: RateState | null; checking: boolean; onUse: () => void }
+  latestRate: {
+    pair: QuotePair | null
+    state: RateState | null
+    checking: boolean
+    onUse: () => void
+    /** What Best and Worst should do, asked before the latest rate is used. */
+    offer: MoveOffer | null
+    onChoose: (move: boolean) => void
+    onCancel: () => void
+    /** The last change made by "Use latest rate", while it can be undone. */
+    change: RateChange | null
+    onUndo: () => void
+  }
   notes: ResolvedForm["notes"]
   numberStyle: NumberStyle
   /** `keep`: the field whose note asked for the switch, the only one read again. */
@@ -65,6 +79,8 @@ export function InputPanel({
     return note ? <FieldNoteText note={note} onStyle={(style) => onNumberStyle(style, path)} /> : undefined
   }
   const rateNote = noteFor("base.exchangeRate")
+  const change = latestRate.change
+  const ownMoved = change !== null && (change.before.best !== change.after.best || change.before.worst !== change.after.worst)
   const ownRates = (["best", "worst"] as const).some((scenario) => form[scenario].exchangeRate.trim() !== "")
 
   const base = (field: NumericField, props: { label: string; prefix?: string; suffix?: string; helper?: string }) => {
@@ -160,6 +176,7 @@ export function InputPanel({
               </label>
               <div className="flex items-center gap-1">
                 <UseLatestRateButton
+                  id="use-latest-rate"
                   checking={latestRate.checking}
                   disabled={latestRate.pair === null}
                   onClick={latestRate.onUse}
@@ -199,6 +216,20 @@ export function InputPanel({
                 describedBy="rate-info"
               />
             </div>
+            <div role="status" className="empty:hidden">
+              {latestRate.offer ? (
+                <MoveRatesPanel
+                  offer={latestRate.offer}
+                  numberStyle={numberStyle}
+                  onChoose={latestRate.onChoose}
+                  onCancel={latestRate.onCancel}
+                />
+              ) : (
+                change && (
+                  <RateChangeUndo change={change} numberStyle={numberStyle} onUndo={latestRate.onUndo} />
+                )
+              )}
+            </div>
             <RateInfo
               id="rate-info"
               shown={form.base.exchangeRate}
@@ -207,7 +238,7 @@ export function InputPanel({
               pair={latestRate.pair}
               state={latestRate.state}
               notes={
-                form.rateOrigin?.kind === "reference" && ownRates
+                form.rateOrigin?.kind === "reference" && ownRates && !latestRate.offer && !ownMoved
                   ? ["Best or Worst still uses a rate of its own. Check it under Scenario assumptions."]
                   : []
               }

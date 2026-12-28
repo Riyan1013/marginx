@@ -26,9 +26,10 @@ export function useTakeLatest(pair: QuotePair | null, guard: string, onTake: (la
   return { checking, take }
 }
 
-export function UseLatestRateButton({ checking, disabled, onClick }: { checking: boolean; disabled: boolean; onClick: () => void }) {
+export function UseLatestRateButton({ id, checking, disabled, onClick }: { id?: string; checking: boolean; disabled: boolean; onClick: () => void }) {
   return (
     <button
+      id={id}
       type="button"
       onClick={onClick}
       disabled={disabled}
