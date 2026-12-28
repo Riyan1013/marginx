@@ -293,6 +293,16 @@ def test_steps_that_do_not_reach_the_real_profit_fail_the_run():
 
 
 # ------------------------------------------------------------ the quick estimate
+def test_no_rate_breaks_even_when_the_dollar_terms_cancel_out(client):
+    """15 less a 4% fee and 14.40 freight is exactly 0. It used to answer 500."""
+    answer = client.post(URL, json={**INDIA, "price": "15", "productCost": "200", "freight": "14.40", "freightCurrency": "USD",
+                                    "marketplaceFeePercent": "4", "fxFeePercent": "0"})
+    assert answer.status_code == 200, answer.text
+    result = answer.json()["result"]
+    assert (result["profit"], result["status"]) == ("-2.38", "LOSS")
+    assert result["breakEvenRate"] == {"kind": "unreachable", "rate": None, "cushionPercent": None}
+
+
 def test_the_quick_estimate_is_todays_studio(client):
     """The same seven inputs through the live Studio endpoint give the same profit."""
     studio = TestClient(real_app)

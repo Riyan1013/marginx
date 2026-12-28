@@ -142,7 +142,8 @@ ROUNDED_FOR_DISPLAY_NOTE = "Figures rounded for display"
 #: Even a profit of 10^12 leaves residue below 1e-47. Any real result is
 #: millions of times larger than 1e-40 (the smallest typed amount is 1e-6),
 #: so only residue is treated as zero. It is not a cent, and not today's
-#: 1e-9 x price: those would hide real losses.
+#: 1e-9 x price: those would hide real losses. The break-even rate uses it too,
+#: for the terms that do not depend on the rate.
 STATUS_ZERO_TOLERANCE = Decimal("1e-40")
 
 LOSS_UNDER_A_CENT = "Loss of less than 0.01"

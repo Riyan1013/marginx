@@ -20,7 +20,7 @@ from typing import Callable, Iterable
 
 from ..money import round_amount, round_ratio, round_up_to_increment
 from .result import BreakEvenPrice, BreakEvenRate
-from .vocab import BreakEvenPriceKind, BreakEvenRateKind, Quote
+from .vocab import STATUS_ZERO_TOLERANCE, BreakEvenPriceKind, BreakEvenRateKind, Quote
 
 ZERO = Decimal(0)
 ONE = Decimal(1)
@@ -92,7 +92,10 @@ def solve_rate(
     """Break-even exchange rate (section 10.2).
 
     ``home_costs`` is ``S``, the expected home-currency costs per unit, in the
-    home currency. ``D`` is every term that does not depend on the rate.
+    home currency. ``D`` is every term that does not depend on the rate. When
+    those terms cancel out, what is left is zero or calculation residue
+    (STATUS_ZERO_TOLERANCE), and no rate can cover the home costs. Dividing by
+    the residue would give a rate around 1e58.
     """
     if home_costs == 0 or rate is None or quote is None:
         return BreakEvenRate(kind=BreakEvenRateKind.NOT_APPLICABLE)
@@ -100,7 +103,7 @@ def solve_rate(
         rest = expected_profit + home_costs / rate
     else:
         rest = expected_profit + home_costs * rate
-    if rest <= 0:
+    if rest <= STATUS_ZERO_TOLERANCE:
         return BreakEvenRate(kind=BreakEvenRateKind.UNREACHABLE)
     if quote is Quote.SOURCE_PER_TARGET:
         r_star = home_costs / rest

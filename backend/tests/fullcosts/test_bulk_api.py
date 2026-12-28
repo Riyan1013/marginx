@@ -161,8 +161,8 @@ def test_risk_labels_at_the_edges(client):
     ("15", "200", "9.6", "4", "2.40"), ("15", "200", "9", "10", "2.10"),
 ])
 def test_dollar_terms_that_cancel_out_in_the_test_are_at_risk(client, price, cost, freight, fee, profit):
-    """Revenue, fees and USD freight cancel exactly in the risk test, and the
-    evaluator cannot show a break-even rate for that. What is left is a loss."""
+    """Revenue, fees and USD freight cancel exactly in the risk test. What is
+    left is the product cost: a loss, and never an error."""
     values = {"price": price, "productCost": cost, "freight": freight, "freightCurrency": "USD", "marketplaceFeePercent": fee,
               "paymentFeePercent": "0", "returnRatePercent": "0", "exchangeRate": "83.5", "fxFeePercent": "0"}
     row, = rows_of(client, "IN_US_DAP", [values])
@@ -170,6 +170,14 @@ def test_dollar_terms_that_cancel_out_in_the_test_are_at_risk(client, price, cos
     assert (row["risk"], row["result"]["profit"]) == ("at_risk", profit)
     # Minus the product cost at the weaker rate: 200 / (83.5 x 0.95) = 2.52.
     assert (row["riskTest"]["profit"], row["riskTest"]["status"], row["riskTest"]["statusNote"]) == ("-2.52", "LOSS", None)
+
+
+def test_dollar_terms_that_cancel_out_today_lose_money(client):
+    """The same in today's figures: Full costs and Bulk check both show the loss."""
+    values = {"price": "15", "productCost": "200", "freight": "14.40", "freightCurrency": "USD", "marketplaceFeePercent": "4",
+              "paymentFeePercent": "0", "returnRatePercent": "0", "exchangeRate": "84", "fxFeePercent": "0"}
+    row, = rows_of(client, "IN_US_DAP", [values])
+    assert (row["errors"], row["risk"], row["result"]["profit"]) == ([], "loses_money", "-2.38")  # 200 / 84
 
 
 def test_the_opposite_quote_weakens_the_same_currency(client):

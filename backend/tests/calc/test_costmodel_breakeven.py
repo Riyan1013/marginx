@@ -28,6 +28,7 @@ from finance.calc.costmodel import (
     FeeBase,
     Lane,
     Quote,
+    ResultStatus,
     Returns,
     TaxAccountedBy,
     evaluate,
@@ -243,6 +244,31 @@ def test_break_even_rate_unreachable_when_selling_costs_alone_lose():
         freight=Amount(D("20")), fx=ExchangeRate(D("84")),
     ))
     assert result.break_even_rate.kind is BreakEvenRateKind.UNREACHABLE
+
+
+@pytest.mark.parametrize("quote", list(Quote))
+@pytest.mark.parametrize("rate", ["84", "83.5", "92.83", "84.12345"])
+def test_rate_unreachable_when_the_other_terms_cancel_out(rate, quote):
+    """15 less a 4% fee and 14.40 freight is exactly 0: the product cost can
+    never be covered. Decimal residue in that 0 must not be divided by."""
+    given = D(rate) if quote is Quote.SOURCE_PER_TARGET else round(1 / D(rate), 16)
+    result = evaluate(CostModelInputs(
+        lane=Lane.IN_US, price=D("15"), product_cost=Amount(D("200"), CostCurrency.HOME),
+        freight=Amount(D("14.40")), marketplace_fee_rate=D("0.04"), fx=ExchangeRate(given, quote),
+    ))
+    assert result.break_even_rate.kind is BreakEvenRateKind.UNREACHABLE
+    assert result.break_even_rate.rate is None and result.break_even_rate.cushion_percent is None
+    assert result.status is ResultStatus.LOSS
+
+
+def test_the_smallest_real_margin_still_has_a_break_even_rate():
+    """0.000001 is the smallest amount that can be typed, and far above the residue."""
+    result = evaluate(CostModelInputs(
+        lane=Lane.IN_US, price=D("15"), product_cost=Amount(D("200"), CostCurrency.HOME),
+        freight=Amount(D("14.399999")), marketplace_fee_rate=D("0.04"), fx=ExchangeRate(D("84")),
+    ))
+    assert result.break_even_rate.kind is BreakEvenRateKind.RATE
+    assert result.break_even_rate.display == D("200000000.0000")
 
 
 def test_break_even_across_a_payout_sign_change():

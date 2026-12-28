@@ -36,9 +36,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ...calc.costmodel import Amount, CostModelInputError, CostModelInputs, CostModelResult, Lane, Quote, evaluate, expected_profit_at
+from ...calc.costmodel import Amount, CostModelInputError, CostModelInputs, CostModelResult, Lane, Quote, evaluate
 from ...calc.costmodel.vocab import ResultStatus
-from ...calc.money import FX_RATE_MAX_FRACTION_DIGITS, FX_RATE_MAX_TOTAL_DIGITS, make_context, round_amount, to_plain_string
+from ...calc.money import FX_RATE_MAX_FRACTION_DIGITS, FX_RATE_MAX_TOTAL_DIGITS, make_context, to_plain_string
 from ..explain import build_response, plain
 from ..schemas import FullCostsRequest, SellingMethod
 from ..service import FullCostsInputError, evaluate_full_costs, run_date_for
@@ -76,26 +76,10 @@ def stressed_inputs(inputs: CostModelInputs) -> CostModelInputs:
         return replace(inputs, **changes)
 
 
-def _test(inputs: CostModelInputs, run_date: Any) -> tuple[Decimal, ResultStatus, str | None]:
-    """Profit per unit in the risk test, its status and its note."""
-    try:
-        tested = evaluate(inputs, run_date=run_date)
-        return tested.display.expected_profit, tested.status, tested.status_note
-    except ArithmeticError:
-        # When the selling-currency terms cancel out exactly, the evaluator
-        # cannot show a break-even RATE and gives up on the whole result. The
-        # test does not need that rate, and the evaluator can give the profit
-        # alone. What is left is then minus the home-currency costs: a loss.
-        profit = round_amount(expected_profit_at(inputs, inputs.price), 2)
-        if profit >= 0:
-            raise
-        return profit, ResultStatus.LOSS, None
-
-
-def _risk(now: ResultStatus, tested: ResultStatus) -> Risk:
-    if now is ResultStatus.LOSS:
+def _risk(now: CostModelResult, tested: CostModelResult) -> Risk:
+    if now.status is ResultStatus.LOSS:
         return "loses_money"
-    both = now is ResultStatus.PROFITABLE and tested is ResultStatus.PROFITABLE
+    both = now.status is ResultStatus.PROFITABLE and tested.status is ResultStatus.PROFITABLE
     return "healthy" if both else "at_risk"
 
 
@@ -127,7 +111,7 @@ def check_row(method: SellingMethod, row: BulkRow, now: datetime) -> BulkRowOut:
 
     inputs = stressed_inputs(costs.inputs)
     try:
-        tested_profit, tested_status, tested_note = _test(inputs, run_date_for(request.rate_entered_on, now))
+        tested = evaluate(inputs, run_date=run_date_for(request.rate_entered_on, now))
     except (CostModelInputError, ArithmeticError):
         return BulkRowOut(row=row.row, errors=[RowError(field="", message="Too large for the risk test. Check the figures.")])
 
@@ -136,7 +120,7 @@ def check_row(method: SellingMethod, row: BulkRow, now: datetime) -> BulkRowOut:
         delivery_shown = delivery.value / delivery.units
     return BulkRowOut(
         row=row.row,
-        risk=_risk(costs.result.status, tested_status),
+        risk=_risk(costs.result, tested),
         result=RowResult(
             profit=shown.profit,
             status=shown.status,
@@ -147,8 +131,8 @@ def check_row(method: SellingMethod, row: BulkRow, now: datetime) -> BulkRowOut:
         risk_test=RiskTest(
             freight=plain(delivery_shown),
             exchange_rate=plain(inputs.fx.rate) if inputs.fx else None,
-            profit=to_plain_string(tested_profit),
-            status=tested_status.value,
-            status_note=tested_note,
+            profit=to_plain_string(tested.display.expected_profit),
+            status=tested.status.value,
+            status_note=tested.status_note,
         ),
     )
