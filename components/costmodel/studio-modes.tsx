@@ -20,11 +20,12 @@ export function StudioModes({ analysisKey, children }: { analysisKey: string; ch
 
   return (
     <>
-      <div className="border-b border-line bg-surface px-4 py-4 sm:px-6">
+      {/* The room above the switch is for the mascot's flip. */}
+      <div className="border-b border-line bg-surface px-4 pb-4 pt-6 sm:px-6">
         <div className="mx-auto w-full max-w-screen-2xl">
           <ModeSwitch
             value={mode}
-            coverage={mode === "quick" ? QUICK_COVERAGE : fullCoverage(full.form, full.resolved.values)}
+            coverages={{ quick: QUICK_COVERAGE, full: fullCoverage(full.form, full.resolved.values) }}
             onChange={(next) => {
               setChoice({ mode: next, key: analysisKey })
               if (next === "full") setFullOpened(true)
