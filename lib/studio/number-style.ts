@@ -6,12 +6,14 @@
  * hydration, so the setting never causes a hydration mismatch.
  */
 
-import { useSyncExternalStore } from "react"
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import { type NumberStyle, defaultStyleFor } from "./number-input"
 
 export const NUMBER_STYLE_KEY = "marginx.numberStyle"
 
 const listeners = new Set<() => void>()
+/** Run just before the style changes, so every open form keeps the numbers already typed in it. */
+const beforeChange = new Set<() => void>()
 // Used when localStorage is unavailable (e.g. strict privacy mode).
 let chosenInMemory: NumberStyle | null = null
 
@@ -30,7 +32,9 @@ function getServerSnapshot(): NumberStyle {
 }
 
 function onStorage(event: StorageEvent) {
-  if (event.key === NUMBER_STYLE_KEY || event.key === null) listeners.forEach((listener) => listener())
+  if (event.key !== NUMBER_STYLE_KEY && event.key !== null) return
+  beforeChange.forEach((pin) => pin())
+  listeners.forEach((listener) => listener())
 }
 
 function subscribe(listener: () => void): () => void {
@@ -42,7 +46,11 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-export function setNumberStyle(style: NumberStyle): void {
+/** `own`: the pin of the form that asks for the change, when it has already done its own. */
+export function setNumberStyle(style: NumberStyle, own?: () => void): void {
+  beforeChange.forEach((pin) => {
+    if (pin !== own) pin()
+  })
   chosenInMemory = style
   try {
     window.localStorage.setItem(NUMBER_STYLE_KEY, style)
@@ -54,4 +62,24 @@ export function setNumberStyle(style: NumberStyle): void {
 
 export function useNumberStyle(): NumberStyle {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+}
+
+/**
+ * The style is shared, and Quick estimate and Full costs stay open together.
+ * `pin` fixes this form's ambiguous numbers ("1,085") as they were read, when
+ * the style is changed anywhere else. Pass the result to setNumberStyle.
+ */
+export function usePinBeforeStyleChange(pin: () => void): () => void {
+  const latest = useRef(pin)
+  useEffect(() => {
+    latest.current = pin
+  })
+  const run = useCallback(() => latest.current(), [])
+  useEffect(() => {
+    beforeChange.add(run)
+    return () => {
+      beforeChange.delete(run)
+    }
+  }, [run])
+  return run
 }

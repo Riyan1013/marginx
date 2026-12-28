@@ -59,6 +59,11 @@ function priority(code: string): number {
   return index === -1 ? BASE_PRIORITY.length : index
 }
 
+/** Whether "1 base = rate quoted" is the way the market writes this pair. */
+export function isMarketDirection({ base, quoted }: QuotePair): boolean {
+  return priority(base) <= priority(quoted)
+}
+
 /** The quote that writes the rate the way the market does for this pair. */
 export function conventionalQuote(source: string, target: string): ExchangeRateQuote {
   return priority(target) <= priority(source) ? "source_per_target" : "target_per_source"

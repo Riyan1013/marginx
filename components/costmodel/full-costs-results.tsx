@@ -3,6 +3,7 @@ import { Card, FadeOnChange, Icon, STATUS_TEXT, StatusPill, cx } from "@/compone
 import { NOTICE, longDate, sellingCurrency } from "@/lib/costmodel/form"
 import type { FullCostsResponse, Step } from "@/lib/costmodel/types"
 import { formatMoney } from "@/lib/studio/format"
+import { type RateOrigin, originText } from "@/lib/studio/rates"
 
 const show = (value: string, currency: string) => formatMoney(Number(value), currency)
 
@@ -285,7 +286,7 @@ export function NotYourCost({ data }: { data: FullCostsResponse }) {
 }
 
 /** The most important assumptions, with the rest, the rate date and the versions one click away. */
-export function Assumptions({ data }: { data: FullCostsResponse }) {
+export function Assumptions({ data, rateOrigin }: { data: FullCostsResponse; rateOrigin: RateOrigin | null }) {
   const [all, setAll] = useState(false)
   const list = "flex list-disc flex-col gap-1.5 pl-5 text-[13px] leading-[19px] text-ink-2"
   return (
@@ -313,7 +314,8 @@ export function Assumptions({ data }: { data: FullCostsResponse }) {
           {data.assumptions.filter((item) => !item.important).map((item) => (
             <li key={item.text}>{item.text}</li>
           ))}
-          {data.rateEnteredOn && <li>Exchange rate entered on {longDate(data.rateEnteredOn)}.</li>}
+          {rateOrigin?.kind === "typed" && data.rateEnteredOn && <li>Exchange rate entered on {longDate(data.rateEnteredOn)}.</li>}
+          {rateOrigin && rateOrigin.kind !== "typed" && <li>{originText(rateOrigin)}.</li>}
         </ul>
         <p className="mt-3 font-mono text-[11px] text-ink-3">
           Calculated with {data.calculationVersion}; quick estimate with {data.quickEstimate.calculationVersion}

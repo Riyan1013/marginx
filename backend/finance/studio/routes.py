@@ -96,6 +96,6 @@ def studio_sensitivity(request: StudioSensitivityRequest) -> StudioSensitivityRe
 def studio_currencies() -> CurrenciesResponse:
     """The ISO 4217 currencies the Studio accepts, with their decimal places.
 
-    Rates are entered manually; this lists what a request may use, not live rates.
+    This lists what a request may use, not rates (see GET /api/v1/rates/latest).
     """
     return CurrenciesResponse.build()

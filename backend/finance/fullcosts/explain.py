@@ -322,7 +322,7 @@ def _assumptions(method: SellingMethod, inputs: CostModelInputs) -> list[Assumpt
         ]
     if inputs.fx is not None:
         if not method.is_india:
-            rest.append("Your payout is converted at the exchange rate you typed.")
+            rest.append("Your payout is converted at the exchange rate in your figures.")
         if inputs.fx.includes_provider_margin:
             rest.append("Your exchange rate already includes the provider's fee, so no separate conversion fee is counted.")
     top.append(_NOT_INCLUDED_INDIA if method.is_india else _NOT_INCLUDED_UK)

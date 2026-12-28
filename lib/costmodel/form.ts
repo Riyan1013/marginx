@@ -8,7 +8,11 @@
  */
 
 import { type FieldNote, type InputKind, type NumberStyle, type TypedText, fieldState, readStoredNumber } from "../studio/number-input"
+import type { QuotePair } from "../studio/quote"
+import type { RateOrigin } from "../studio/rates"
 import type { FullCostsRequest, SellingMethod } from "./types"
+
+export { localToday, longDate } from "../studio/rates"
 
 export const NOTICE = "Estimate. Tax and duty rules have not been professionally checked."
 
@@ -69,6 +73,8 @@ export interface FullForm {
   rateIncludesMargin: boolean
   /** ISO date the rate was typed or confirmed. */
   rateEnteredOn: string
+  /** Set while the rate is a reference or example rate; missing when the user typed it. */
+  rateOrigin?: Exclude<RateOrigin, { kind: "typed" }>
 }
 
 export type TypedFields = Partial<Record<NumericKey, TypedText>>
@@ -92,21 +98,6 @@ export function blankForm(method: SellingMethod | null, today = ""): FullForm {
   }
 }
 
-/** Today on this device, as YYYY-MM-DD. */
-export function localToday(now = new Date()): string {
-  const two = (n: number) => String(n).padStart(2, "0")
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
-}
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-
-/** "2026-12-23" as "23 Dec 2026"; anything else unchanged. */
-export function longDate(iso: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
-  const month = match && MONTHS[Number(match[2]) - 1]
-  return match && month ? `${Number(match[3])} ${month} ${match[1]}` : iso
-}
-
 /** Example figures (docs/COST-MODEL.md examples 1, 2, 3 and 9). */
 export function exampleForm(method: SellingMethod, today: string): FullForm {
   const form = blankForm(method, today)
@@ -120,7 +111,7 @@ export function exampleForm(method: SellingMethod, today: string): FullForm {
         price: "120.00", productCost: "40.00", fulfilment: "8.00", marketplaceFeePercent: "10", paymentFeePercent: "0",
         returnRatePercent: "0",
       }
-  return { ...form, text: { ...form.text, ...set } }
+  return { ...form, text: { ...form.text, ...set }, ...(isIndia(method) ? { rateOrigin: { kind: "example" } } : {}) }
 }
 
 // ---------------------------------------------------------------- what is shown
@@ -143,7 +134,12 @@ export const convertsPayout = (form: FullForm) =>
 export function layoutFor(form: FullForm): Layout {
   const method = form.method
   if (!method) return { main: [], more: [] }
-  const rate: FieldKey[] = ["exchangeRate", "rateEnteredOn", ...(form.rateIncludesMargin ? [] : (["fxFeePercent"] as const))]
+  // A reference rate has its own date, so "Rate entered on" is only for a rate the user typed.
+  const rate: FieldKey[] = [
+    "exchangeRate",
+    ...(form.rateOrigin?.kind === "reference" ? [] : (["rateEnteredOn"] as const)),
+    ...(form.rateIncludesMargin ? [] : (["fxFeePercent"] as const)),
+  ]
   const orderFees: MoreGroup = { title: "Fees per order", fields: ["marketplaceFeePerOrder", "paymentFeePerOrder", "unitsPerOrder"] }
   const advertising: MoreGroup = { title: "Advertising", fields: ["advertisingPerUnit", "advertisingPercent"] }
   const returns: MoreGroup = { title: "Return details", fields: ["refundPercent", "feeRefundPercent", "returnShipping", "recoveredValue"] }
@@ -337,10 +333,36 @@ const without = (typed: TypedFields, ...keys: NumericKey[]): TypedFields => {
   return next
 }
 
+/** The pair the rate is written for: always "1 selling = rate home". Null when nothing is converted. */
+export function ratePair(form: FullForm): QuotePair | null {
+  if (!form.method || !convertsPayout(form)) return null
+  return { base: sellingCurrency(form.method), quoted: isIndia(form.method) ? "INR" : form.homeCurrency }
+}
+
+export const fullRateOrigin = (form: FullForm): RateOrigin => form.rateOrigin ?? { kind: "typed", date: form.rateEnteredOn }
+
+/** A rate typed today: no longer a reference or example rate. */
+export function rateTypedToday(form: FullForm, today: string): FullForm {
+  const next = { ...form, rateEnteredOn: today }
+  delete next.rateOrigin
+  return next
+}
+
+/**
+ * Puts the latest reference rate in the form. It never includes the provider's
+ * fee, so "the rate already includes the fee" is switched off and the fee is
+ * asked for on its own: counted once, never twice and never left out silently.
+ */
+export function withReferenceRate(form: FullForm, rate: string, rateOrigin: Extract<RateOrigin, { kind: "reference" }>): FullForm {
+  return { ...form, rateOrigin, rateIncludesMargin: false, text: { ...form.text, exchangeRate: rate } }
+}
+
 /** UK: another payout currency. The old rate and FX fee belong to the old currency, so they are cleared. */
 export function changeHomeCurrency(form: FullForm, typed: TypedFields, homeCurrency: HomeCurrency): Omit<FormChange, "notice"> {
+  const next = { ...form, homeCurrency, rateIncludesMargin: false, text: { ...form.text, exchangeRate: "", fxFeePercent: "" } }
+  delete next.rateOrigin
   return {
-    form: { ...form, homeCurrency, rateIncludesMargin: false, text: { ...form.text, exchangeRate: "", fxFeePercent: "" } },
+    form: next,
     typed: without(typed, "exchangeRate", "fxFeePercent"),
   }
 }

@@ -6,7 +6,12 @@ import { saveAnalysis } from "@/lib/analyses/store"
 import type { ScenarioKey, StudioAnalysisRequest, StudioAnalysisResponse } from "@/types/studio"
 import { analyse } from "@/lib/studio/api"
 import { useCurrencySupport } from "@/lib/studio/currencies"
-import { rateSentence } from "@/lib/studio/quote"
+import { useLatestRate } from "@/lib/studio/latest-rate"
+import { type RateChange, type Rates, moveOffer, ratesOf, undoable, withRates } from "@/lib/studio/move-rates"
+import { quotePair, rateSentence } from "@/lib/studio/quote"
+import { localToday, originOf, storedRate } from "@/lib/studio/rates"
+import { orderWarnings } from "@/lib/studio/scenario-order"
+import type { LatestRate } from "@/types/rates"
 import { DEMO_FORM, isDemoForm } from "@/lib/studio/demo"
 import { parseInputNumber } from "@/lib/studio/format"
 import {
@@ -30,11 +35,14 @@ import {
   tidyValue,
 } from "@/lib/studio/form"
 import type { NumberStyle } from "@/lib/studio/number-input"
-import { setNumberStyle, useNumberStyle } from "@/lib/studio/number-style"
+import { setNumberStyle, useNumberStyle, usePinBeforeStyleChange } from "@/lib/studio/number-style"
 import { AnalystPanel } from "./analyst-panel"
 import { BreakEvenPanel } from "./breakeven-panel"
+import { CompareRate } from "./compare-rate"
 import { CostBreakdown } from "./cost-breakdown"
 import { InputPanel } from "./input-panel"
+import { OrderWarnings } from "./move-rates-panel"
+import { useTakeLatest } from "./rate-info"
 import { ScenarioCards } from "./scenario-cards"
 import { ScenarioGrid } from "./scenario-grid"
 import { SensitivityPanel } from "./sensitivity-panel"
@@ -162,6 +170,8 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
   const [routeNotice, setRouteNotice] = useState<string | null>(null)
   const support = useCurrencySupport()
   const supportedCodes = support?.codes ?? null
+  // How often the whole form was replaced (demo, reset): a rate asked for before that is dropped.
+  const [loads, setLoads] = useState(0)
   const lastSent = useRef<string | null>(null)
   const [limit, setLimit] = useState<{ message: string; retryAfterSeconds: number } | null>(null)
 
@@ -205,7 +215,10 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
 
         setPending(true)
         const outcome = await analyse(built.request, controller.signal)
-        if (outcome.kind === "aborted") return
+        if (outcome.kind === "aborted") {
+          lastSent.current = null // unanswered: the same inputs must be sent again
+          return
+        }
         setPending(false)
 
         if (outcome.kind === "ok") {
@@ -244,8 +257,12 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
     setTrigger((current) => ({ id: current.id + 1, immediate }))
 
   const handleChange = (path: FieldPath, value: string) => {
-    if (isNumericPath(path)) setTyped((current) => ({ ...current, [path]: { text: value, editing: true } }))
-    else setForm((current) => setValue(current, path, value))
+    if (isNumericPath(path)) {
+      setTyped((current) => ({ ...current, [path]: { text: value, editing: true } }))
+      if (path === "base.exchangeRate") {
+        setForm((current) => ({ ...current, rateOrigin: { kind: "typed", date: localToday() } }))
+      }
+    } else setForm((current) => setValue(current, path, value))
     recalculate(false)
   }
 
@@ -265,6 +282,8 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
   }
 
   const loadForm = (next: StudioForm) => {
+    setLoads((count) => count + 1)
+    setRateChange(null)
     setForm(next)
     setTyped({})
     setRouteNotice(null)
@@ -306,13 +325,80 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
     recalculate(true)
   }
 
+  // The latest reference rate: loaded to check a typed rate, used only when the user asks.
+  const { sourceCurrency, targetCurrency, exchangeRateQuote } = values
+  const pair =
+    sourceCurrency !== targetCurrency &&
+    [sourceCurrency, targetCurrency].every((code) => /^[A-Z]{3}$/.test(code) && (!supportedCodes || supportedCodes.has(code)))
+      ? quotePair(exchangeRateQuote, sourceCurrency, targetCurrency)
+      : null
+  const latestRate = useLatestRate(pair)
+
+  // Only the exchange rates change; everything else stays as it is on screen.
+  const setRates = (rates: Rates, origin: StudioForm["rateOrigin"]) => {
+    const next = withRates(values, rates, origin)
+    setForm(next)
+    setTyped(keepTyped(typed, values, next))
+    recalculate(true)
+  }
+  const [rateChange, setRateChange] = useState<RateChange | null>(null)
+  const applyLatest = (latest: LatestRate, rates: Rates = { ...ratesOf(values), base: storedRate(latest) }) => {
+    const before = ratesOf(values)
+    const changed = (["best", "base", "worst"] as const).some((key) => rates[key] !== before[key])
+    setRateChange(pair && changed ? { pair, before, after: rates, origin: values.rateOrigin } : null)
+    setRates(rates, originOf(latest))
+  }
+
+  // Best or Worst has its own rate: ask first. The question goes away when any rate or the pair changes.
+  const ratesKey = JSON.stringify([loads, pair, ratesOf(values)])
+  const [asking, setAsking] = useState<{ key: string; latest: LatestRate } | null>(null)
+  const asked = asking?.key === ratesKey ? asking.latest : null
+  const offer = asked && pair ? moveOffer(values, storedRate(asked), pair, inputErrors) : null
+  const change = undoable(rateChange, values, pair)
+  const { checking, take } = useTakeLatest(pair, ratesKey, (latest) => {
+    if (pair && moveOffer(values, storedRate(latest), pair, inputErrors)) setAsking({ key: ratesKey, latest })
+    else applyLatest(latest)
+  })
+  // The pressed button disappears: keep the keyboard where the user was.
+  const backToRate = () => document.getElementById("use-latest-rate")?.focus()
+  const latestRateControls = {
+    pair,
+    state: latestRate,
+    checking,
+    onUse: take,
+    offer,
+    onChoose: (move: boolean) => {
+      if (!asked || !offer) return
+      setAsking(null)
+      applyLatest(asked, move ? offer.moved : undefined)
+      backToRate()
+    },
+    onCancel: () => {
+      setAsking(null)
+      backToRate()
+    },
+    change,
+    onUndo: () => {
+      if (!change) return
+      setRateChange(null)
+      setRates(change.before, change.origin)
+      backToRate()
+    },
+  }
+
+  const ownPin = usePinBeforeStyleChange(() => {
+    const pinned = pinAmbiguous(form, typed, { values, notes })
+    setForm(pinned.form)
+    setTyped(pinned.typed)
+  })
+
   // Only the field whose note asked for the switch (`keep`) is read again in the new style.
   const changeNumberStyle = (style: NumberStyle, keep?: NumericPath) => {
     if (style === numberStyle) return
     const pinned = pinAmbiguous(form, typed, { values, notes }, keep)
     setForm(pinned.form)
     setTyped(pinned.typed)
-    setNumberStyle(style)
+    setNumberStyle(style, ownPin)
     if (keep) recalculate(true)
   }
 
@@ -384,6 +470,7 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
               <InputPanel
                 form={shown}
                 rateValue={inputErrors["base.exchangeRate"] ? null : parseInputNumber(values.base.exchangeRate)}
+                latestRate={latestRateControls}
                 notes={notes}
                 numberStyle={numberStyle}
                 onNumberStyle={changeNumberStyle}
@@ -426,6 +513,19 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
               </p>
             )}
 
+            {/* An opened saved analysis keeps its rate; the latest one is only offered. */}
+            {initialSavedId && pair && values.base.exchangeRate.trim() !== "" && (
+              <CompareRate
+                values={values}
+                shownRate={shown.base.exchangeRate}
+                inputErrors={inputErrors}
+                pair={pair}
+                numberStyle={numberStyle}
+                isSaved={isSaved}
+                onAccept={applyLatest}
+              />
+            )}
+
             {phase === "invalid" && (
               <InvalidBanner fieldCount={errorCount} messages={messages} showingLastResults={showResults} />
             )}
@@ -448,6 +548,7 @@ export default function StudioDashboard({ initialForm = DEMO_FORM, savedId: init
               >
                 {phase === "invalid" && <LastValidBadge />}
                 <VerdictBanner result={result} />
+                <OrderWarnings warnings={orderWarnings(result, numberStyle)} />
               </div>
             )}
 

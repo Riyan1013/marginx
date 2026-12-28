@@ -24,8 +24,11 @@ export const DEMO_FORM: StudioForm = {
   },
   best: { ...blankValues(), sellingPrice: "38.00", shippingCost: "5.00", exchangeRate: "88" },
   worst: { ...blankValues(), sellingPrice: "33.00", shippingCost: "8.00", exchangeRate: "80" },
+  rateOrigin: { kind: "example" },
 }
 
+/** Same figures as the demo. Demos saved before the rate's origin was recorded still count. */
 export function isDemoForm(form: StudioForm): boolean {
-  return JSON.stringify(form) === JSON.stringify(DEMO_FORM)
+  const figures = (value: StudioForm) => JSON.stringify({ ...value, rateOrigin: undefined })
+  return figures(form) === figures(DEMO_FORM)
 }
