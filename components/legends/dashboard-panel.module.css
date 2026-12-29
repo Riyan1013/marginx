@@ -1,0 +1,80 @@
+/* Market Legends on the dashboard: a slim strip with the latest cards tucked into its lower edge. */
+
+.strip {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(233 200 119 / 0.22);
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(22rem 9rem at 8rem 100%, rgb(233 200 119 / 0.16), transparent 70%),
+    linear-gradient(90deg, #17140f, #0f1016 60%);
+}
+
+.strip::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(243 226 180 / 0.5), rgb(233 200 119 / 0.05) 70%);
+}
+
+.hand {
+  --card: 92px;
+  display: flex;
+  height: 116px;
+  padding-top: 16px;
+  /* Cut the cards at the lower edge only, so they never cover what is below. */
+  clip-path: inset(-20px -40px 0);
+}
+
+.card {
+  position: relative;
+  flex: none;
+  width: var(--card);
+  height: calc(var(--card) * 1.4);
+  border-radius: 6px;
+  rotate: var(--turn);
+  transform-origin: 50% 100%;
+  transition: translate 180ms ease-out;
+}
+
+.card + .card {
+  margin-left: calc(var(--card) * -0.4);
+}
+
+/* The full-size card fills the screen and keeps touches for tilting; this one is a small picture. */
+.card :global(.lg-stage) {
+  --card-w: var(--card);
+  touch-action: auto;
+}
+
+a.card:focus-visible {
+  z-index: 4 !important;
+  outline: 2px solid #a9c4f8;
+  outline-offset: 2px;
+  translate: 0 -6px;
+}
+
+@media (hover: hover) {
+  a.card:hover {
+    translate: 0 -6px;
+  }
+}
+
+/* Measured on the strip itself, because the sidebar takes a share of the screen. */
+@container (max-width: 56rem) {
+  .hand {
+    --card: 72px;
+    height: 100px;
+  }
+
+  .card:nth-child(3) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+}
