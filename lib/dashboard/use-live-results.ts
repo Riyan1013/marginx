@@ -4,7 +4,7 @@
  * again, by themselves and at once when the engine is back.
  */
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useEngineStatus } from "@/components/shell/engine-status"
 import type { AnalysisInput, EngineResult } from "@/lib/analyses/use-engine-results"
 import { analyse } from "@/lib/studio/api"
@@ -25,7 +25,8 @@ interface Answer {
   result: EngineResult
 }
 
-export function useLiveResults(items: readonly AnalysisInput[]): Record<string, EngineResult> {
+/** `retry` asks again at once for everything without an answer, even if a round is still waiting. */
+export function useLiveResults(items: readonly AnalysisInput[]): { results: Record<string, EngineResult>; retry: () => void } {
   const { status, report } = useEngineStatus()
   const signature = JSON.stringify(items)
   const [answers, setAnswers] = useState<Record<string, Answer>>({})
@@ -33,6 +34,9 @@ export function useLiveResults(items: readonly AnalysisInput[]): Record<string, 
   /** Raised to ask again for what is missing. `failures` counts the rounds in a row without any answer. */
   const [round, setRound] = useState({ id: 0, failures: 0 })
   const running = useRef(false)
+  /** The engine came back during a round: ask for what is missing as soon as it ends. */
+  const hurry = useRef(false)
+  const retry = useCallback(() => setRound(({ id }) => ({ id: id + 1, failures: 0 })), [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -59,8 +63,15 @@ export function useLiveResults(items: readonly AnalysisInput[]): Record<string, 
           settle(key, text, { kind: "invalid" })
           continue
         }
-        const outcome = await analyse(built.request, AbortSignal.any([controller.signal, AbortSignal.timeout(GIVE_UP_MS)]))
-        if (controller.signal.aborted || outcome.kind === "aborted") return
+        // Not AbortSignal.any: some browsers that this site supports do not have it.
+        const own = new AbortController()
+        const stop = () => own.abort()
+        const giveUp = window.setTimeout(stop, GIVE_UP_MS)
+        controller.signal.addEventListener("abort", stop)
+        const outcome = await analyse(built.request, own.signal)
+        window.clearTimeout(giveUp)
+        controller.signal.removeEventListener("abort", stop)
+        if (controller.signal.aborted) return
         if (outcome.kind === "ok" || outcome.kind === "invalid") {
           settle(key, text, outcome.kind === "ok" ? { kind: "ok", data: outcome.data } : { kind: "invalid" })
           if (!answered) report(true)
@@ -75,6 +86,7 @@ export function useLiveResults(items: readonly AnalysisInput[]): Record<string, 
     }
 
     running.current = true
+    hurry.current = false
     Promise.all(Array.from({ length: AT_ONCE }, work)).then(() => {
       if (controller.signal.aborted) return
       running.current = false
@@ -86,7 +98,7 @@ export function useLiveResults(items: readonly AnalysisInput[]): Record<string, 
         if (document.hidden) timer = window.setTimeout(again, FIRST_RETRY_MS)
         else setRound(({ id, failures }) => ({ id: id + 1, failures: answered ? 0 : failures + 1 }))
       }
-      timer = window.setTimeout(again, waitMs)
+      timer = window.setTimeout(again, hurry.current ? 0 : waitMs)
     })
     return () => {
       controller.abort()
@@ -101,10 +113,13 @@ export function useLiveResults(items: readonly AnalysisInput[]): Record<string, 
     const back = online && !wasOnline.current
     wasOnline.current = online
     const missing = Object.values(known.current).some(({ result }) => result.kind === "unreachable")
-    if (back && missing && !running.current) setRound(({ id }) => ({ id: id + 1, failures: 0 }))
-  }, [status])
+    if (!back || !missing) return
+    if (running.current) hurry.current = true
+    else retry()
+  }, [status, retry])
 
-  return Object.fromEntries(
+  const results = Object.fromEntries(
     items.map(({ key, form }) => [key, answers[key]?.form === JSON.stringify(form) ? answers[key].result : LOADING]),
   )
+  return { results, retry }
 }

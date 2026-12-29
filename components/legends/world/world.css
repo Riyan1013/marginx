@@ -1090,11 +1090,6 @@ select.lgw-input option {
   }
 }
 
-/* Dashboard panel: small static cards in a fan. */
-.lgd-fan .lg-stage {
-  --card-w: 140px;
-}
-
 /* Home guide: what Market Legends is for. */
 .lgw-h2 {
   font-size: clamp(22px, 3.2vw, 28px);

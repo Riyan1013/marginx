@@ -1,0 +1,232 @@
+/* The dashboard: one sheet of dark glass, and the zero line running through every product. */
+
+.sheet {
+  container-type: inline-size;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: linear-gradient(180deg, #131928, var(--color-surface) 220px);
+}
+
+/* The fine light along the top edge, as on the sidebar's glass. */
+.sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(178 204 255 / 0.15), rgb(190 212 255 / 0.5) 18%, rgb(178 204 255 / 0.05));
+}
+
+.appear {
+  transition: opacity 300ms ease-out;
+}
+
+@starting-style {
+  .appear {
+    opacity: 0;
+  }
+}
+
+.focus:focus-visible {
+  outline: 2px solid #a9c4f8;
+  outline-offset: -2px;
+}
+
+/* ---------------------------------------------------------------- lit glass: summaries and rows */
+
+.glass {
+  position: relative;
+}
+
+.glass::before,
+.glass::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.glass::before {
+  inset: 0;
+  background: linear-gradient(90deg, rgb(91 141 239 / 0.16), rgb(91 141 239 / 0.04) 60%, transparent);
+}
+
+.glass::after {
+  inset: 12px auto 12px 0;
+  width: 2px;
+  border-radius: 2px;
+  background: #8fb4ff;
+}
+
+.glass[aria-pressed="true"]::before,
+.glass[aria-pressed="true"]::after {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .glass:not(:disabled, [aria-pressed="true"]):hover::before {
+    opacity: 0.6;
+  }
+}
+
+/* ---------------------------------------------------------------- a product */
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.35fr) 7rem 7rem 5rem;
+  column-gap: 1.5rem;
+}
+
+.track {
+  position: relative;
+  min-height: 24px;
+}
+
+/* The zero line. In every row at the same place and as high as the row, so it reads as one. */
+.zero {
+  position: absolute;
+  inset-block: 0;
+  left: var(--zero);
+  width: 1px;
+  background: #a9c4f8;
+  opacity: 0.75;
+}
+
+.zero::before {
+  content: "";
+  position: absolute;
+  inset: 0 -9px;
+  background: linear-gradient(90deg, transparent, rgb(91 141 239 / 0.2), transparent);
+}
+
+/* One part of a band, on one side of zero. It is drawn once, starting at the zero line. */
+.part {
+  position: absolute;
+  top: calc(50% - 4px);
+  height: 8px;
+  border-radius: 8px;
+}
+
+.part[data-side="loss"] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  transform-origin: 100% 50%;
+}
+
+.part[data-side="profit"] {
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, rgb(91 141 239 / 0.55), rgb(143 180 255 / 0.8));
+}
+
+.part[data-crosses] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.part[data-side="loss"][data-crosses] {
+  border-radius: 8px 0 0 8px;
+}
+
+.part[data-tone="now"] {
+  background: var(--color-loss);
+}
+
+.part[data-tone="worst"] {
+  background: var(--color-warn);
+}
+
+/* It goes on beyond the end of the track. */
+.part[data-cut="left"] {
+  mask-image: linear-gradient(90deg, transparent, #000 28px);
+}
+
+.part[data-cut="right"] {
+  mask-image: linear-gradient(270deg, transparent, #000 28px);
+}
+
+/* From zero to a band that does not reach it, so a lone dot still shows which side it is on. */
+.stem {
+  height: 2px;
+  top: calc(50% - 1px);
+  border-radius: 0;
+}
+
+.stem[data-side="profit"] {
+  background: rgb(91 141 239 / 0.45);
+}
+
+.dot {
+  position: absolute;
+  top: calc(50% - 7px);
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border: 3px solid var(--color-surface);
+  border-radius: 50%;
+  background: var(--color-ink);
+}
+
+.dot[data-loss] {
+  background: var(--color-loss);
+}
+
+.list[data-draw] .part {
+  transition: transform 480ms cubic-bezier(0.2, 0.6, 0.3, 1);
+}
+
+.list[data-draw] .dot {
+  transition: opacity 200ms ease-out 280ms;
+}
+
+@starting-style {
+  .list[data-draw] .part {
+    transform: scaleX(0);
+  }
+
+  .list[data-draw] .dot {
+    opacity: 0;
+  }
+}
+
+/* Tablets, and a small desktop beside the sidebar. */
+@container (max-width: 54rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 6rem 6rem 4.5rem;
+    column-gap: 1rem;
+  }
+
+  /* Short bands stay visible beside a smaller dot. */
+  .dot {
+    top: calc(50% - 5px);
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    border-width: 2px;
+  }
+}
+
+@media (max-width: 767px) {
+  .columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.625rem 0.75rem;
+  }
+
+  .wide {
+    grid-column: 1 / -1;
+  }
+
+  .names {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .appear,
+  .glass::before,
+  .glass::after,
+  .list[data-draw] :is(.part, .dot) {
+    transition: none;
+  }
+}
