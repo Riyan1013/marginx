@@ -1,12 +1,59 @@
-/* The dashboard: one sheet of dark glass, and the zero line running through every product. */
+/* The dashboard: cards lit in the colour of their status, and the zero line running through every product. */
+
+/* A blue light from above, over a slightly deeper navy than the other pages. */
+.page {
+  flex: 1;
+  background:
+    radial-gradient(60rem 24rem at 30% -8rem, rgb(91 141 239 / 0.17), transparent 70%),
+    linear-gradient(180deg, #0a0e18, var(--color-canvas) 40rem);
+}
+
+.primary {
+  background: linear-gradient(180deg, #7ba6f7, var(--color-accent));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    0 8px 24px -12px rgb(91 141 239 / 0.9);
+  transition: filter 150ms ease-out;
+}
+
+.primary:hover {
+  filter: brightness(1.08);
+}
+
+/* One colour per meaning. */
+.page [data-tone="loss"] {
+  --tone: var(--color-loss);
+}
+
+.page [data-tone="risk"] {
+  --tone: var(--color-warn);
+}
+
+.page [data-tone="profit"] {
+  --tone: var(--color-profit);
+}
+
+/* "-1260.4%" in a narrow card. */
+.long {
+  font-size: clamp(1.5rem, 3.4cqi, 2.625rem);
+}
+
+.figure {
+  color: var(--tone, var(--color-ink-2));
+}
+
+/* The cards and rows follow the room beside the sidebar, not the screen. */
+.fit {
+  container-type: inline-size;
+}
 
 .sheet {
-  container-type: inline-size;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-card);
-  background: linear-gradient(180deg, #131928, var(--color-surface) 220px);
+  background: linear-gradient(180deg, #141b2b, var(--color-surface) 200px);
+  box-shadow: 0 24px 48px -32px rgb(0 0 0 / 0.8);
 }
 
 /* The fine light along the top edge, as on the sidebar's glass. */
@@ -33,50 +80,181 @@
   outline-offset: -2px;
 }
 
-/* ---------------------------------------------------------------- lit glass: summaries and rows */
+/* ---------------------------------------------------------------- the cards */
 
-.glass {
+.cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.5fr;
+  gap: 1rem;
+}
+
+/* Lit from below by its status. Without anything to report it stays dark. */
+.card {
+  position: relative;
+  min-height: 9.125rem; /* the placeholders take the room of the real ones */
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--tone, var(--color-line)) 24%, var(--color-line));
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(110% 80% at 12% 118%, color-mix(in srgb, var(--tone, transparent) 24%, transparent), transparent 72%),
+    linear-gradient(180deg, #151c2c, #10151f);
+  box-shadow:
+    inset 0 1px 0 rgb(190 212 255 / 0.09),
+    0 18px 36px -28px rgb(0 0 0 / 0.9);
+  transition: border-color 180ms ease-out;
+}
+
+.card[aria-pressed="true"] {
+  border-color: var(--tone, #8fb4ff);
+  box-shadow:
+    inset 0 0 0 1px var(--tone, #8fb4ff),
+    0 18px 36px -28px rgb(0 0 0 / 0.9);
+}
+
+@media (hover: hover) {
+  :is(a, button:not(:disabled, [aria-pressed="true"])).card:hover {
+    border-color: color-mix(in srgb, var(--tone, #8fb4ff) 60%, var(--color-line));
+  }
+}
+
+.waiting {
+  display: block;
+  border-radius: 6px;
+  background: var(--color-line);
+  animation: waiting 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes waiting {
+  to {
+    opacity: 0.45;
+  }
+}
+
+.tally {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+/* Many products: runs of colour instead of single marks. */
+.tally[data-dense] {
+  gap: 0;
+}
+
+.tally i {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 44px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--color-line-strong);
+}
+
+.tally[data-dense] i {
+  border-radius: 0;
+}
+
+.tally i[data-tone] {
+  background: var(--tone);
+}
+
+/* Every product's Base margin on the scale of the bands. */
+.margins {
+  position: relative;
+  width: 100%;
+  height: 28px;
+  margin-top: auto;
+  padding-inline: 7px;
+}
+
+.margins::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 6px;
+  height: 1px;
+  background: var(--color-line-strong);
+}
+
+.margins > span {
+  position: relative;
+  display: block;
+  height: 100%;
+}
+
+.margins > span::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: var(--zero);
+  width: 1px;
+  height: 13px;
+  background: #a9c4f8;
+}
+
+.margins i {
+  --tone: var(--color-ink-2); /* not the card's own */
+  position: absolute;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border-radius: 50%;
+  background: var(--tone, var(--color-ink-2));
+  opacity: 0.75;
+}
+
+.margins i[data-lowest] {
+  z-index: 1;
+  bottom: 0;
+  width: 13px;
+  height: 13px;
+  margin-left: -6.5px;
+  border: 2px solid #121824;
+  box-shadow: 0 0 0 1.5px var(--tone, var(--color-ink-2));
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------------- lit rows */
+
+.row {
   position: relative;
 }
 
-.glass::before,
-.glass::after {
+.row::before {
   content: "";
   position: absolute;
+  inset: 0;
   pointer-events: none;
+  background: linear-gradient(90deg, rgb(91 141 239 / 0.1), rgb(91 141 239 / 0.03) 60%, transparent);
   opacity: 0;
   transition: opacity 180ms ease-out;
 }
 
-.glass::before {
-  inset: 0;
-  background: linear-gradient(90deg, rgb(91 141 239 / 0.16), rgb(91 141 239 / 0.04) 60%, transparent);
-}
-
-.glass::after {
-  inset: 12px auto 12px 0;
-  width: 2px;
-  border-radius: 2px;
-  background: #8fb4ff;
-}
-
-.glass[aria-pressed="true"]::before,
-.glass[aria-pressed="true"]::after {
-  opacity: 1;
-}
-
 @media (hover: hover) {
-  .glass:not(:disabled, [aria-pressed="true"]):hover::before {
-    opacity: 0.6;
+  .row:hover::before {
+    opacity: 1;
   }
+}
+
+.status {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--tone, var(--color-ink-2));
+  background: color-mix(in srgb, var(--tone, var(--color-ink-3)) 13%, transparent);
 }
 
 /* ---------------------------------------------------------------- a product */
 
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 17.5rem) minmax(0, 1fr) 6.5rem 6.5rem 5rem;
-  column-gap: 1.5rem;
+  grid-template-columns: minmax(0, 21rem) minmax(0, 1fr) 7rem 7rem;
+  column-gap: 1.75rem;
 }
 
 .track {
@@ -117,7 +295,7 @@
 
 .part[data-side="profit"] {
   transform-origin: 0 50%;
-  background: linear-gradient(90deg, rgb(91 141 239 / 0.55), rgb(143 180 255 / 0.8));
+  background: linear-gradient(90deg, rgb(52 211 153 / 0.45), rgb(52 211 153 / 0.85));
 }
 
 .part[data-crosses] {
@@ -129,12 +307,8 @@
   border-radius: 8px 0 0 8px;
 }
 
-.part[data-tone="now"] {
-  background: var(--color-loss);
-}
-
-.part[data-tone="worst"] {
-  background: var(--color-warn);
+.part[data-side="loss"] {
+  background: linear-gradient(270deg, color-mix(in srgb, var(--tone) 55%, transparent), var(--tone));
 }
 
 /* It goes on beyond the end of the track. */
@@ -154,34 +328,57 @@
 }
 
 .stem[data-side="profit"] {
-  background: rgb(91 141 239 / 0.45);
+  background: rgb(52 211 153 / 0.4);
 }
 
-.dot {
+/* The marks of the two cases: a dot for Base, an upright for Worst. The column names carry the same ones. */
+.mark {
   position: absolute;
-  top: calc(50% - 7px);
-  width: 14px;
-  height: 14px;
-  margin-left: -7px;
-  border: 3px solid var(--color-surface);
+  top: 50%;
+  translate: -50% -50%;
+}
+
+.key {
+  flex: none;
+}
+
+.base {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--color-ink);
 }
 
-.dot[data-loss] {
-  background: var(--color-loss);
+.worst {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--color-ink);
+}
+
+.mark.base {
+  width: 12px;
+  height: 12px;
+}
+
+.mark.worst {
+  height: 20px;
+}
+
+/* A dark edge keeps them apart from the band. */
+.mark {
+  box-shadow: 0 0 0 3px var(--color-surface);
 }
 
 /* Base itself is beyond the end of the track: an arrow in place of the dot. */
-.dot[data-beyond] {
-  margin-left: 0;
-  border: 0;
+.mark.base[data-beyond] {
+  translate: 0 -50%;
   border-radius: 0;
   clip-path: polygon(0 50%, 100% 0, 100% 100%);
 }
 
-.dot[data-beyond="right"] {
-  translate: -100% 0;
+.mark.base[data-beyond="right"] {
+  translate: -100% -50%;
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 
@@ -189,7 +386,7 @@
   transition: transform 480ms cubic-bezier(0.2, 0.6, 0.3, 1);
 }
 
-.list[data-draw] .dot {
+.list[data-draw] .mark {
   transition: opacity 200ms ease-out 280ms;
 }
 
@@ -198,32 +395,49 @@
     transform: scaleX(0);
   }
 
-  .list[data-draw] .dot {
+  .list[data-draw] .mark {
     opacity: 0;
   }
 }
 
 /* Tablets, and a small desktop beside the sidebar. */
 @container (max-width: 54rem) {
+  .cards {
+    grid-template-columns: 1fr 1fr 1fr 1.25fr;
+    gap: 0.75rem;
+  }
+
   .columns {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 5.5rem 5.5rem 4.5rem;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 6rem 6rem;
     column-gap: 1rem;
   }
 
-  /* Short bands stay visible beside a smaller dot. */
-  .dot {
-    top: calc(50% - 5px);
-    width: 10px;
-    height: 10px;
-    margin-left: -5px;
-    border-width: 2px;
+  /* Short bands stay visible beside smaller marks. */
+  .mark {
+    box-shadow: 0 0 0 2px var(--color-surface);
+  }
+
+  .mark.base {
+    width: 9px;
+    height: 9px;
+  }
+
+  .mark.worst {
+    width: 3px;
+    height: 16px;
+  }
+}
+
+@container (max-width: 38rem) {
+  .cards {
+    grid-template-columns: 1fr 1fr;
   }
 }
 
 @media (max-width: 767px) {
   .columns {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.625rem 0.75rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
   }
 
   .wide {
@@ -237,9 +451,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .appear,
-  .glass::before,
-  .glass::after,
-  .list[data-draw] :is(.part, .dot) {
+  .card,
+  .primary,
+  .row::before,
+  .list[data-draw] :is(.part, .mark) {
     transition: none;
   }
 }

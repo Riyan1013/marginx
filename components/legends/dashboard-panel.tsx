@@ -1,8 +1,8 @@
 "use client"
 
 /**
- * Market Legends on the dashboard: a slim strip with the latest cards from this
- * browser. Read-only: it shows stored cards and never forges, recalculates or
+ * Market Legends on the dashboard: a display case with the latest cards from this
+ * browser and the tiers collected so far. Read-only: it shows stored cards and never forges, recalculates or
  * requests artwork.
  */
 
@@ -15,7 +15,7 @@ import { cardData } from "@/lib/legends/forge"
 import { type LegendRecord, shownImageId, useCollection, useImageUrl } from "@/lib/legends/store"
 import styles from "./dashboard-panel.module.css"
 import { LegendCard } from "./legend-card"
-import { CardBack, TIER_LABEL, TierDot } from "./world/world-ui"
+import { CardBack, TIER_LABEL, TIER_ORDER, TierDot, tierColor } from "./world/world-ui"
 import "./legends.css"
 import "./world/world.css"
 
@@ -41,16 +41,30 @@ function SmallCard({ record, index }: { record: LegendRecord; index: number }) {
   )
 }
 
+/** Every tier, with the number of cards in it. */
+function Tiers({ cards }: { cards: readonly LegendRecord[] }) {
+  return (
+    <ul aria-label="Cards by tier" className={styles.tiers}>
+      {TIER_ORDER.map((tier) => {
+        const count = cards.filter((record) => record.result.card.tier === tier).length
+        return (
+          <li key={tier} data-owned={count > 0 || undefined} style={{ "--gem": tierColor(tier) } as CSSProperties}>
+            <i aria-hidden="true" className={styles.gem} />
+            <span className={styles.count}>{count}</span> <span className={styles.tier}>{TIER_LABEL[tier]}</span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 export function LegendsDashboardPanel() {
   const collection = useCollection()
   const { cards } = collection
   const latest = cards[0]?.result.card
   return (
-    <section
-      aria-labelledby="legends-title"
-      className={`${cinzel.variable} ${styles.strip} @container px-4 sm:px-6`}
-    >
-      <div className="flex flex-wrap items-center gap-x-4 @xl:flex-nowrap @xl:gap-x-6">
+    <section aria-labelledby="legends-title" className={`${cinzel.variable} ${styles.case}`}>
+      <div className={styles.inside}>
         <div className={styles.hand}>
           {latest
             ? cards.slice(0, TURNS.length).map((record, index) => <SmallCard key={record.id} record={record} index={index} />)
@@ -61,13 +75,15 @@ export function LegendsDashboardPanel() {
               ))}
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h2 id="legends-title" className="lg-serif text-base font-bold leading-6 @xl:text-lg text-[#f3e2b4]">
-            Market Legends
+        <div className={styles.words}>
+          <h2 id="legends-title" className={`lg-serif ${styles.title}`}>
+            <Link href="/legends" className={`rounded-sm ${FOCUS}`}>
+              Market Legends
+            </Link>
           </h2>
           {latest ? (
             <p className="text-sm leading-5 text-ink-2">
-              <span className="line-clamp-2 text-ink">{latest.productName}</span>
+              <span className="line-clamp-2 break-words font-medium text-ink">{latest.productName}</span>
               <span className="inline-flex items-center gap-1.5">
                 <TierDot tier={latest.tier} />
                 {TIER_LABEL[latest.tier]}, score {latest.score.toFixed(1)}
@@ -78,15 +94,17 @@ export function LegendsDashboardPanel() {
           )}
         </div>
 
-        <div className="flex w-full flex-wrap gap-2 border-t border-[#e9c877]/15 py-3 @xl:w-auto @xl:border-0">
+        {latest && <Tiers cards={cards} />}
+
+        <div className={styles.actions}>
+          <Link href="/legends/forge" className={`${BUTTON} ${styles.forge}`}>
+            Forge a card <Icon.ArrowRight />
+          </Link>
           {latest && (
             <Link href="/legends/collection" className={`${BUTTON} text-[#f3e2b4] hover:bg-[#e9c877]/10`}>
               {cards.length === 1 ? "Open collection" : `See all ${cards.length} cards`}
             </Link>
           )}
-          <Link href="/legends/forge" className={`${BUTTON} border border-[#e9c877]/40 bg-[#e9c877]/10 text-[#f3e2b4] hover:border-[#e9c877]/70`}>
-            Forge a card <Icon.ArrowRight />
-          </Link>
         </div>
       </div>
     </section>

@@ -111,12 +111,16 @@ export function byAttention<T extends Product>(products: readonly T[]): T[] {
   return [...products].sort((a, b) => RANK[groupOf(a)] - RANK[groupOf(b)] || marginOf(a) - marginOf(b))
 }
 
-export type Filter = "loses_now" | "loses_worst"
+export type Filter = "loses_now" | "loses_worst" | "always_profitable"
 
-/** "Lose money in worst case" includes products that lose money already, when their worst case does too. */
+/**
+ * "Lose money in worst case" includes products that lose money already, when their worst case does too.
+ * "Profitable in every case" needs all three: breaking even is not enough.
+ */
 export function matches({ result }: Product, filter: Filter): boolean {
   if (result.kind !== "ok") return false
-  const { base, worst } = result.data.scenarios
+  const { best, base, worst } = result.data.scenarios
+  if (filter === "always_profitable") return [best, base, worst].every(({ status }) => status === "PROFITABLE")
   return (filter === "loses_now" ? base : worst).status === "LOSS"
 }
 
