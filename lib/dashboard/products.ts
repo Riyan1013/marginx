@@ -111,13 +111,14 @@ export function byAttention<T extends Product>(products: readonly T[]): T[] {
   return [...products].sort((a, b) => RANK[groupOf(a)] - RANK[groupOf(b)] || marginOf(a) - marginOf(b))
 }
 
-export type Filter = "loses_now" | "loses_worst" | "always_profitable"
+export type StatusFilter = "loses_now" | "loses_worst" | "always_profitable"
+export type Filter = StatusFilter | "lowest_margin"
 
 /**
  * "Lose money in worst case" includes products that lose money already, when their worst case does too.
  * "Profitable in every case" needs all three: breaking even is not enough.
  */
-export function matches({ result }: Product, filter: Filter): boolean {
+export function matches({ result }: Product, filter: StatusFilter): boolean {
   if (result.kind !== "ok") return false
   const { best, base, worst } = result.data.scenarios
   if (filter === "always_profitable") return [best, base, worst].every(({ status }) => status === "PROFITABLE")
@@ -154,6 +155,13 @@ export function summarise<T extends Product>(products: readonly T[]): Summary<T>
     waiting: count(({ result }) => result.kind === "loading"),
     unanswered: count(({ result }) => result.kind === "unreachable"),
   }
+}
+
+/** The products a summary card stands for. Its figure and the filtered list both come from here, so they always agree. */
+export function filtered<T extends Product>(products: readonly T[], filter: Filter): T[] {
+  if (filter !== "lowest_margin") return products.filter((product) => matches(product, filter))
+  const { lowest } = summarise(products)
+  return lowest ? [lowest] : []
 }
 
 // ---------------------------------------------------------------- the band

@@ -80,6 +80,34 @@
   outline-offset: -2px;
 }
 
+/* While a card filters the list, its light falls on the list's upper edge as well. */
+.sheet[data-lit] {
+  --lit: #8fb4ff;
+}
+
+.sheet[data-lit="loss"] {
+  --lit: var(--color-loss);
+}
+
+.sheet[data-lit="risk"] {
+  --lit: var(--color-warn);
+}
+
+.sheet[data-lit="profit"] {
+  --lit: var(--color-profit);
+}
+
+.sheet::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 72px;
+  pointer-events: none;
+  background-color: var(--lit, transparent);
+  mask-image: linear-gradient(180deg, #000 2px, rgb(0 0 0 / 0.13) 2px, transparent);
+  transition: background-color 260ms ease-out;
+}
+
 /* ---------------------------------------------------------------- the cards */
 
 .cards {
@@ -101,18 +129,72 @@
   box-shadow:
     inset 0 1px 0 rgb(190 212 255 / 0.09),
     0 18px 36px -28px rgb(0 0 0 / 0.9);
-  transition: border-color 180ms ease-out;
+  transition:
+    border-color 180ms ease-out,
+    box-shadow 260ms ease-out,
+    filter 260ms ease-out,
+    scale 140ms ease-out;
+}
+
+.card:focus-visible {
+  outline-offset: 3px;
+}
+
+/* The selected card: its light comes up from below, and the others step back. */
+.card::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(130% 120% at 12% 112%, color-mix(in srgb, var(--tone, #8fb4ff) 38%, transparent), transparent 78%);
+  opacity: 0;
+  translate: 0 45%;
+  transition:
+    opacity 260ms ease-out,
+    translate 340ms cubic-bezier(0.2, 0.6, 0.3, 1);
+}
+
+.card > * {
+  position: relative;
 }
 
 .card[aria-pressed="true"] {
   border-color: var(--tone, #8fb4ff);
   box-shadow:
     inset 0 0 0 1px var(--tone, #8fb4ff),
-    0 18px 36px -28px rgb(0 0 0 / 0.9);
+    0 14px 36px -20px color-mix(in srgb, var(--tone, #8fb4ff) 55%, transparent);
+}
+
+.card[aria-pressed="true"]::before {
+  opacity: 1;
+  translate: 0;
+}
+
+.cards:has([aria-pressed="true"]) .card:not([aria-pressed="true"], :hover, :focus-visible) {
+  filter: saturate(0.8) brightness(0.86);
+}
+
+button.card:active {
+  scale: 0.985;
+}
+
+/* Press again to undo. */
+.card > .undo {
+  position: absolute;
+  top: 1.125rem;
+  right: 1.125rem;
+  color: var(--color-ink);
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.card[aria-pressed="true"] > .undo {
+  opacity: 0.85;
 }
 
 @media (hover: hover) {
-  :is(a, button:not(:disabled, [aria-pressed="true"])).card:hover {
+  button.card:not(:disabled, [aria-pressed="true"]):hover {
     border-color: color-mix(in srgb, var(--tone, #8fb4ff) 60%, var(--color-line));
   }
 }
@@ -154,6 +236,11 @@
 
 .tally[data-dense] i {
   border-radius: 0;
+}
+
+/* Still to be seen in the light of a selected card. */
+.card[aria-pressed="true"] .tally i:not([data-tone]) {
+  background: rgb(232 236 244 / 0.2);
 }
 
 .tally i[data-tone] {
@@ -432,6 +519,18 @@
   .cards {
     grid-template-columns: 1fr 1fr;
   }
+
+  .card > .undo {
+    top: 0.75rem;
+    right: 0.75rem;
+  }
+}
+
+/* The narrowest phones: the margin leaves room for the sign that undoes the filter. */
+@container (max-width: 20rem) {
+  .lowest {
+    font-size: 1.625rem;
+  }
 }
 
 @media (max-width: 767px) {
@@ -451,7 +550,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .appear,
+  .sheet::after,
   .card,
+  .card::before,
+  .card > .undo,
   .primary,
   .row::before,
   .list[data-draw] :is(.part, .mark) {

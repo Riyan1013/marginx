@@ -20,11 +20,12 @@ import { COST_MODEL_ENABLED } from "@/lib/costmodel/config"
 import {
   type Filter,
   type Scale,
+  type StatusFilter,
   type Summary,
   bandOf,
   byAttention,
+  filtered,
   hasWorstCase,
-  matches,
   oddityOf,
   placeOf,
   rateDateText,
@@ -55,12 +56,19 @@ interface SavedProduct {
 
 const hrefOf = ({ key }: SavedProduct) => `/studio?analysis=${encodeURIComponent(key)}`
 
-const FILTER_LABEL: Record<Filter, string> = {
-  loses_now: "Lose money now",
-  loses_worst: "Lose money in worst case",
-  always_profitable: "Profitable in every case",
+const COUNTS: readonly { filter: StatusFilter; label: string; tone: Tone }[] = [
+  { filter: "loses_now", label: "Lose money now", tone: "loss" },
+  { filter: "loses_worst", label: "Lose money in worst case", tone: "risk" },
+  { filter: "always_profitable", label: "Profitable in every case", tone: "profit" },
+]
+
+/** What the list says about itself: its heading, and the end of "No product ..." when nothing matches. */
+const FILTERED: Record<Filter, { heading: string; none: string }> = {
+  loses_now: { heading: "Products losing money now", none: "loses money now" },
+  loses_worst: { heading: "Products losing money in the worst case", none: "loses money in the worst case" },
+  always_profitable: { heading: "Products profitable in every case", none: "is profitable in every case" },
+  lowest_margin: { heading: "Product with the lowest Base margin", none: "has a margin yet" },
 }
-const FILTERS = Object.keys(FILTER_LABEL) as Filter[]
 
 /** One colour per meaning, on the cards, the bands and the rows. */
 type Tone = "loss" | "risk" | "profit"
@@ -83,12 +91,22 @@ const CARD = cx("flex min-w-0 flex-col items-start gap-1 p-4 text-left sm:p-5", 
 const COUNT = "text-[34px] font-semibold leading-10 tracking-[-0.035em] tabular-nums sm:text-[42px] sm:leading-[48px]"
 const LABEL = "text-sm leading-5 text-ink"
 
+/** A summary that filters the list. Pressed again, it shows every product. */
+function FilterCard({ active, tone, known = true, onPick, children }: { active: boolean; tone?: Tone; known?: boolean; onPick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" aria-pressed={active} disabled={!known} onClick={onPick} data-tone={tone} className={cx(CARD, "cursor-pointer disabled:cursor-default")}>
+      {children}
+      <Icon.Close className={styles.undo} />
+    </button>
+  )
+}
+
 /** One mark per product, in the order of the list, lit when the count includes it. */
-function Tally({ products, filter }: { products: readonly SavedProduct[]; filter: Filter }) {
+function Tally({ products, counted }: { products: readonly SavedProduct[]; counted: ReadonlySet<SavedProduct> }) {
   return (
     <span aria-hidden="true" className={styles.tally} data-dense={products.length > 24 || undefined}>
       {products.map((product) => (
-        <i key={product.key} data-tone={matches(product, filter) ? toneOf(product) : undefined} />
+        <i key={product.key} data-tone={counted.has(product) ? toneOf(product) : undefined} />
       ))}
     </span>
   )
@@ -96,13 +114,17 @@ function Tally({ products, filter }: { products: readonly SavedProduct[]; filter
 
 function CountCard({
   filter,
+  label,
+  tone,
   products,
   known,
   soFar,
   active,
   onPick,
 }: {
-  filter: Filter
+  filter: StatusFilter
+  label: string
+  tone: Tone
   products: readonly SavedProduct[]
   /** False when nothing could be calculated. */
   known: boolean
@@ -110,29 +132,34 @@ function CountCard({
   active: boolean
   onPick: (filter: Filter) => void
 }) {
-  const count = products.filter((product) => matches(product, filter)).length
-  const tone: Tone = filter === "loses_now" ? "loss" : filter === "loses_worst" ? "risk" : "profit"
+  const counted = new Set(filtered(products, filter))
   return (
-    <button
-      type="button"
-      aria-pressed={active}
-      disabled={!known}
-      onClick={() => onPick(filter)}
-      data-tone={count > 0 ? tone : undefined}
-      className={cx(CARD, "cursor-pointer disabled:cursor-default")}
-    >
-      <span className={cx(COUNT, styles.figure)}>{known ? <FadeOnChange>{String(count)}</FadeOnChange> : "–"}</span>
+    <FilterCard active={active} tone={counted.size > 0 ? tone : undefined} known={known} onPick={() => onPick(filter)}>
+      <span className={cx(COUNT, styles.figure)}>{known ? <FadeOnChange>{String(counted.size)}</FadeOnChange> : "–"}</span>
       <span className={LABEL}>
-        {FILTER_LABEL[filter]}
+        {label}
         {soFar && <span className="text-ink-2">, so far</span>}
       </span>
-      <Tally products={products} filter={filter} />
-    </button>
+      <Tally products={products} counted={counted} />
+    </FilterCard>
   )
 }
 
 /** The lowest Base margin, and where every other product's Base margin is. */
-function LowestCard({ lowest, products, scale, soFar }: { lowest: SavedProduct | null; products: readonly SavedProduct[]; scale: Scale; soFar: boolean }) {
+function LowestCard({
+  products,
+  scale,
+  soFar,
+  active,
+  onPick,
+}: {
+  products: readonly SavedProduct[]
+  scale: Scale
+  soFar: boolean
+  active: boolean
+  onPick: (filter: Filter) => void
+}) {
+  const lowest = filtered(products, "lowest_margin").at(0)
   if (lowest?.result.kind !== "ok") {
     return (
       <div className={CARD}>
@@ -145,11 +172,11 @@ function LowestCard({ lowest, products, scale, soFar }: { lowest: SavedProduct |
   const tone = base.status === "LOSS" ? "loss" : undefined
   const margin = sidedText(formatPercent(base.profitMarginPercent), base.status)
   return (
-    <Link href={hrefOf(lowest)} data-tone={tone} className={CARD}>
-      <span className={cx(COUNT, margin.length > 6 && styles.long, tone ? styles.figure : "text-ink")}>
+    <FilterCard active={active} tone={tone} onPick={() => onPick("lowest_margin")}>
+      <span className={cx(COUNT, styles.lowest, margin.length > 6 && styles.long, tone ? styles.figure : "text-ink")}>
         <FadeOnChange>{margin}</FadeOnChange>
       </span>
-      <span className={cx(LABEL, "line-clamp-2 break-words")}>
+      <span className={cx(LABEL, "line-clamp-3 break-words")}>
         Lowest margin in Base{soFar && <span className="text-ink-2">, so far</span>}
         <span className="text-ink-2">: {lowest.analysis.name}</span>
       </span>
@@ -168,7 +195,7 @@ function LowestCard({ lowest, products, scale, soFar }: { lowest: SavedProduct |
           )}
         </span>
       </span>
-    </Link>
+    </FilterCard>
   )
 }
 
@@ -425,7 +452,8 @@ function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
     setAll(false)
     setDrawn(true)
   }
-  const shown = filter ? products.filter((product) => matches(product, filter)) : products
+  const shown = filter ? filtered(products, filter) : products
+  const lit = filter === "lowest_margin" ? shown.map(toneOf).find((tone) => tone === "loss") : shown.length > 0 ? COUNTS.find((card) => card.filter === filter)?.tone : undefined
   const rows = all || shown.length <= MOST_ROWS ? shown : shown.slice(0, FIRST_ROWS)
   const starting = summary.calculated === 0 && summary.waiting > 0
   const soFar = open > 0 && summary.calculated > 0
@@ -438,19 +466,22 @@ function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
         <CardsSkeleton />
       ) : (
         <section aria-label="Overview" className={cx(styles.cards, styles.appear)}>
-          {FILTERS.map((name) => (
-            <CountCard key={name} filter={name} products={products} known={summary.calculated > 0} soFar={soFar} active={filter === name} onPick={pick} />
+          {COUNTS.map((card) => (
+            <CountCard key={card.filter} {...card} products={products} known={summary.calculated > 0} soFar={soFar} active={filter === card.filter} onPick={pick} />
           ))}
-          <LowestCard lowest={summary.lowest} products={products} scale={scale} soFar={soFar} />
+          <LowestCard products={products} scale={scale} soFar={soFar} active={filter === "lowest_margin"} onPick={pick} />
         </section>
       )}
 
-      <section aria-labelledby="products-title" className={cx("mt-5", styles.sheet, styles.appear)}>
+      <section aria-labelledby="products-title" data-lit={filter ? (lit ?? "") : undefined} className={cx("mt-5", styles.sheet, styles.appear)}>
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 px-4 py-5 sm:px-6">
           <div className="flex min-w-0 flex-col gap-1">
             <h2 id="products-title" ref={title} tabIndex={-1} className="text-lg font-semibold leading-6 tracking-[-0.015em] outline-none">
-              Your products
+              {filter ? FILTERED[filter].heading : "Your products"}
             </h2>
+            <p role="status" className="sr-only">
+              {filter && `Showing ${shown.length} of ${products.length} products.`}
+            </p>
             <p className="text-[13px] leading-[18px] text-ink-2">
               Profit per unit and margin, as a quick estimate.{arrows && " An arrow means Base is beyond the scale."}
             </p>
@@ -470,14 +501,17 @@ function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
         </div>
 
         <ColumnNames scale={scale} />
-        <ul ref={list} className={styles.list} data-draw={drawn ? undefined : ""}>
+        <ul ref={list} key={filter ?? "all"} className={cx(styles.list, styles.appear)} data-draw={drawn ? undefined : ""}>
           {rows.map((product) => (
             <ProductRow key={product.key} product={product} scale={scale} today={today} />
           ))}
         </ul>
         {filter && shown.length === 0 && (
-          <p className="border-t border-line px-4 py-6 text-sm text-ink-2 sm:px-6">
-            {soFar ? "None so far." : "None of the calculated products."}
+          <p className={cx("flex min-h-[92px] items-center gap-3.5 border-t border-line px-4 py-4 text-[15px] text-ink sm:px-6", styles.appear)}>
+            <span className={styles.status}>{filter === "loses_now" || filter === "loses_worst" ? <Icon.Check /> : <Icon.Minus />}</span>
+            {/* Those with inputs to fix are not spoken for. */}
+            {summary.invalid > 0 ? "None of the calculated products" : "No product"} {FILTERED[filter].none}
+            {soFar && ", so far"}.
           </p>
         )}
         {shown.length > rows.length && (
@@ -506,7 +540,7 @@ function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
 function CardsSkeleton() {
   return (
     <div aria-hidden="true" className={styles.cards}>
-      {[...FILTERS, "lowest"].map((name) => (
+      {[...COUNTS.map(({ filter }) => filter), "lowest"].map((name) => (
         <div key={name} className={CARD}>
           <span className={cx("my-1 h-8 w-14 sm:h-10", styles.waiting)} />
           <span className={cx("h-5 w-32 max-w-full", styles.waiting)} />
