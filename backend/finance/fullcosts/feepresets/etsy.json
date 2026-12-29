@@ -1,0 +1,99 @@
+{
+  "marketplace": "Etsy",
+  "warn_after_days": 60,
+  "sources": {
+    "fees_policy": {
+      "title": "Etsy Fees & Payments Policy",
+      "url": "https://www.etsy.com/legal/fees/",
+      "page_date": "2026-10-05"
+    },
+    "payments_policy": {
+      "title": "Etsy Payments Policy",
+      "url": "https://www.etsy.com/legal/etsy-payments/",
+      "page_date": "2026-11-24"
+    },
+    "regulatory_fee": {
+      "title": "Etsy Help: regulatory operating fee",
+      "url": "https://help.etsy.com/hc/en-us/articles/1500011073202-What-is-a-Regulatory-Operating-Fee",
+      "page_date": null
+    },
+    "offsite_ads": {
+      "title": "Etsy Help: how Offsite Ads work",
+      "url": "https://help.etsy.com/hc/en-us/articles/360000338367-How-Etsy-s-Offsite-Ads-Work",
+      "page_date": null
+    },
+    "india_payments": {
+      "title": "Etsy India: Etsy Payments",
+      "url": "https://www.etsy.com/in-en/payments",
+      "page_date": null
+    },
+    "tax_on_fees": {
+      "title": "Etsy Help: tax on seller fees",
+      "url": "https://help.etsy.com/hc/en-us/articles/360040584433-How-VAT-Is-Collected-on-Seller-Fees",
+      "page_date": null
+    },
+    "uk_vat": {
+      "title": "Etsy Help: VAT on physical items",
+      "url": "https://help.etsy.com/hc/en-us/articles/360000337247-Custom-Fees-and-Physical-VAT-Collection",
+      "page_date": null
+    }
+  },
+  "figures": {
+    "listing_fee": {
+      "value": "0.20", "unit": "USD", "per": "unit sold", "countries": ["IN", "GB"],
+      "source": "fees_policy", "checked_on": "2026-12-29"
+    },
+    "transaction_fee": {
+      "value": "6.5", "unit": "percent", "per": "order total", "countries": ["IN", "GB"],
+      "source": "fees_policy", "checked_on": "2026-12-29"
+    },
+    "regulatory_fee_in": {
+      "value": "0.05", "unit": "percent", "per": "order total", "countries": ["IN"],
+      "source": "regulatory_fee", "checked_on": "2026-12-29"
+    },
+    "regulatory_fee_gb": {
+      "value": "0.48", "unit": "percent", "per": "order total", "countries": ["GB"],
+      "source": "regulatory_fee", "checked_on": "2026-12-29"
+    },
+    "payment_percent_in": {
+      "value": "5", "unit": "percent", "per": "order total", "countries": ["IN"],
+      "source": "payments_policy", "checked_on": "2026-12-29"
+    },
+    "payment_fixed_in": {
+      "value": "25", "unit": "INR", "per": "order", "countries": ["IN"],
+      "source": "payments_policy", "checked_on": "2026-12-29"
+    },
+    "payment_percent_in_other_page": {
+      "value": "3", "unit": "percent", "per": "order total", "countries": ["IN"],
+      "source": "india_payments", "checked_on": "2026-12-29"
+    },
+    "payment_fixed_in_other_page": {
+      "value": "10", "unit": "INR", "per": "order", "countries": ["IN"],
+      "source": "india_payments", "checked_on": "2026-12-29"
+    },
+    "payment_percent_gb": {
+      "value": "4", "unit": "percent", "per": "order total", "countries": ["GB"],
+      "source": "payments_policy", "checked_on": "2026-12-29"
+    },
+    "payment_fixed_gb": {
+      "value": "0.20", "unit": "GBP", "per": "order", "countries": ["GB"],
+      "source": "payments_policy", "checked_on": "2026-12-29"
+    },
+    "offsite_ads_standard": {
+      "value": "15", "unit": "percent", "per": "order total", "countries": ["IN", "GB"],
+      "source": "offsite_ads", "checked_on": "2026-12-29"
+    },
+    "offsite_ads_reduced": {
+      "value": "12", "unit": "percent", "per": "order total", "countries": ["IN", "GB"],
+      "source": "offsite_ads", "checked_on": "2026-12-29"
+    },
+    "offsite_ads_cap": {
+      "value": "100", "unit": "USD", "per": "order", "countries": ["IN", "GB"],
+      "source": "offsite_ads", "checked_on": "2026-12-29"
+    }
+  },
+  "rules": {
+    "no_tax_on_fees_with_tax_id": { "source": "tax_on_fees", "checked_on": "2026-12-29" },
+    "uk_seller_accounts_for_vat": { "source": "uk_vat", "checked_on": "2026-12-29" }
+  }
+}
