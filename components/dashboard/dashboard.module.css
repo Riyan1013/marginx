@@ -1,4 +1,4 @@
-/* The dashboard: cards lit in the colour of their status, and the zero line running through every product. */
+/* The dashboard: zero is in the middle, and one line runs from the picture of all products down through the list. */
 
 /* A blue light from above, over a slightly deeper navy than the other pages. */
 .page {
@@ -33,16 +33,11 @@
   --tone: var(--color-profit);
 }
 
-/* "-1260.4%" in a narrow card. */
-.long {
-  font-size: clamp(1.5rem, 3.4cqi, 2.625rem);
-}
-
 .figure {
   color: var(--tone, var(--color-ink-2));
 }
 
-/* The cards and rows follow the room beside the sidebar, not the screen. */
+/* Everything follows the room beside the sidebar, not the screen. */
 .fit {
   container-type: inline-size;
 }
@@ -59,6 +54,7 @@
 /* The fine light along the top edge, as on the sidebar's glass. */
 .sheet::before {
   content: "";
+  z-index: 1;
   position: absolute;
   inset: 0 12px auto;
   height: 1px;
@@ -80,123 +76,116 @@
   outline-offset: -2px;
 }
 
-/* While a card filters the list, its light falls on the list's upper edge as well. */
-.sheet[data-lit] {
-  --lit: #8fb4ff;
-}
+/* ---------------------------------------------------------------- the counts */
 
-.sheet[data-lit="loss"] {
-  --lit: var(--color-loss);
-}
-
-.sheet[data-lit="risk"] {
-  --lit: var(--color-warn);
-}
-
-.sheet[data-lit="profit"] {
-  --lit: var(--color-profit);
-}
-
-.sheet::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 72px;
-  pointer-events: none;
-  background-color: var(--lit, transparent);
-  mask-image: linear-gradient(180deg, #000 2px, rgb(0 0 0 / 0.13) 2px, transparent);
-  transition: background-color 260ms ease-out;
-}
-
-/* ---------------------------------------------------------------- the cards */
-
-.cards {
+.counts {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr 1.5fr;
-  gap: 1rem;
+  grid-template-columns: repeat(3, auto) 1fr;
+  border-bottom: 1px solid var(--color-line);
 }
 
-/* Lit from below by its status. Without anything to report it stays dark. */
-.card {
+.count {
   position: relative;
-  min-height: 9.125rem; /* the placeholders take the room of the real ones */
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--tone, var(--color-line)) 24%, var(--color-line));
-  border-radius: var(--radius-card);
-  background:
-    radial-gradient(110% 80% at 12% 118%, color-mix(in srgb, var(--tone, transparent) 24%, transparent), transparent 72%),
-    linear-gradient(180deg, #151c2c, #10151f);
-  box-shadow:
-    inset 0 1px 0 rgb(190 212 255 / 0.09),
-    0 18px 36px -28px rgb(0 0 0 / 0.9);
-  transition:
-    border-color 180ms ease-out,
-    box-shadow 260ms ease-out,
-    filter 260ms ease-out,
-    scale 140ms ease-out;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 1.5rem;
+  border-right: 1px solid var(--color-line);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-align: left;
+  color: var(--color-ink);
+  cursor: pointer;
+  transition: opacity 200ms ease-out;
 }
 
-.card:focus-visible {
-  outline-offset: 3px;
+.count:disabled {
+  cursor: default;
 }
 
-/* The selected card: its light comes up from below, and the others step back. */
-.card::before {
+.count > * {
+  position: relative;
+}
+
+.number {
+  font-size: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.count[data-none] > .shape {
+  opacity: 0.4;
+}
+
+/* Pressed: lit from below in its colour, with a line at its foot. */
+.count::before,
+.count::after {
   content: "";
   position: absolute;
-  z-index: 0;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(130% 120% at 12% 112%, color-mix(in srgb, var(--tone, #8fb4ff) 38%, transparent), transparent 78%);
+  background: linear-gradient(0deg, color-mix(in srgb, var(--tone) 22%, transparent), transparent);
   opacity: 0;
-  translate: 0 45%;
   transition:
-    opacity 260ms ease-out,
-    translate 340ms cubic-bezier(0.2, 0.6, 0.3, 1);
+    opacity 200ms ease-out,
+    scale 260ms cubic-bezier(0.2, 0.6, 0.3, 1);
 }
 
-.card > * {
-  position: relative;
+.count::after {
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--tone);
+  scale: 0 1;
 }
 
-.card[aria-pressed="true"] {
-  border-color: var(--tone, #8fb4ff);
-  box-shadow:
-    inset 0 0 0 1px var(--tone, #8fb4ff),
-    0 14px 36px -20px color-mix(in srgb, var(--tone, #8fb4ff) 55%, transparent);
-}
-
-.card[aria-pressed="true"]::before {
+.count[aria-pressed="true"]::before {
   opacity: 1;
-  translate: 0;
 }
 
-.cards:has([aria-pressed="true"]) .card:not([aria-pressed="true"], :hover, :focus-visible) {
-  filter: saturate(0.8) brightness(0.86);
+.count[aria-pressed="true"]::after {
+  opacity: 1;
+  scale: 1;
 }
 
-button.card:active {
-  scale: 0.985;
+@media (hover: hover) {
+  .count:not(:disabled, [aria-pressed="true"]):hover::before {
+    opacity: 0.45;
+  }
 }
 
-/* Press again to undo. */
-.card > .undo {
-  position: absolute;
-  top: 1.125rem;
-  right: 1.125rem;
-  color: var(--color-ink);
+.undo {
+  width: 14px;
+  height: 14px;
+  flex: none;
   opacity: 0;
   transition: opacity 180ms ease-out;
 }
 
-.card[aria-pressed="true"] > .undo {
+.count[aria-pressed="true"] > .undo {
   opacity: 0.85;
 }
 
-@media (hover: hover) {
-  button.card:not(:disabled, [aria-pressed="true"]):hover {
-    border-color: color-mix(in srgb, var(--tone, #8fb4ff) 60%, var(--color-line));
-  }
+/* A triangle for a loss, a diamond for a risk, a disc for a profit. */
+.shape {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tone, var(--color-ink-2));
+}
+
+.shape[data-tone="loss"] {
+  width: 12px;
+  border-radius: 0;
+  clip-path: polygon(0 5%, 100% 5%, 50% 100%);
+}
+
+.shape[data-tone="risk"] {
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
 .waiting {
@@ -212,101 +201,235 @@ button.card:active {
   }
 }
 
-.tally {
-  display: flex;
-  gap: 4px;
-  width: 100%;
-  margin-top: auto;
-  padding-top: 14px;
-}
+/* ---------------------------------------------------------------- the zero line */
 
-/* Many products: runs of colour instead of single marks. */
-.tally[data-dense] {
-  gap: 0;
-}
-
-.tally i {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 44px;
-  height: 6px;
-  border-radius: 2px;
-  background: var(--color-line-strong);
-}
-
-.tally[data-dense] i {
-  border-radius: 0;
-}
-
-/* Still to be seen in the light of a selected card. */
-.card[aria-pressed="true"] .tally i:not([data-tone]) {
-  background: rgb(232 236 244 / 0.2);
-}
-
-.tally i[data-tone] {
-  background: var(--tone);
-}
-
-/* Every product's Base margin on the scale of the bands. */
-.margins {
+/* One line for the picture and the list together, so no divider can break it. */
+.lined {
   position: relative;
-  width: 100%;
-  height: 28px;
-  margin-top: auto;
-  padding-inline: 7px;
 }
 
-.margins::before {
+.lined::before,
+.zero {
   content: "";
   position: absolute;
-  inset: auto 0 6px;
-  height: 1px;
-  background: var(--color-line-strong);
+  z-index: 1;
+  inset-block: 0;
+  left: 50%;
+  width: 1px;
+  pointer-events: none;
+  background: #a9c4f8;
+  opacity: 0.75;
 }
 
-.margins > span {
+.lined::before {
+  box-shadow: 0 0 18px 1px rgb(91 141 239 / 0.55);
+}
+
+/* ---------------------------------------------------------------- the picture */
+
+.picture {
+  position: relative;
+  padding-block: 0.75rem 1rem;
+  background:
+    linear-gradient(270deg, rgb(251 113 133 / 0.085), transparent 70%) 0 0 / 50% 100% no-repeat,
+    linear-gradient(90deg, rgb(52 211 153 / 0.075), transparent 70%) 100% 0 / 50% 100% no-repeat;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  color: var(--color-ink-2);
+}
+
+.sides > :first-child {
+  padding-right: 0.875rem;
+  text-align: right;
+}
+
+.sides > :last-child {
+  padding-left: 0.875rem;
+}
+
+.lanes {
+  --lane: 2.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(var(--lanes) * var(--lane));
+}
+
+.lane,
+.dots {
+  --names: clamp(7.5rem, 17cqi, 13rem); /* at both ends, for the names */
+  display: block;
+  padding-inline: var(--names);
+  transition: opacity 220ms ease-out;
+}
+
+.lane {
+  height: var(--lane);
+}
+
+.lane[data-dimmed],
+.dot[data-dimmed] {
+  opacity: 0.22;
+}
+
+.plot {
   position: relative;
   display: block;
   height: 100%;
 }
 
-.margins > span::before {
-  content: "";
+.name {
   position: absolute;
-  bottom: 0;
-  left: var(--zero);
-  width: 1px;
-  height: 13px;
-  background: #a9c4f8;
+  top: 50%;
+  display: flex;
+  gap: 0.5rem;
+  max-width: calc(var(--room) + var(--names) - 2.25rem);
+  translate: 0 -50%;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  color: var(--color-ink);
 }
 
-.margins i {
-  --tone: var(--color-ink-2); /* not the card's own */
-  position: absolute;
-  bottom: 3px;
-  width: 7px;
-  height: 7px;
-  margin-left: -3.5px;
-  border-radius: 50%;
-  background: var(--tone, var(--color-ink-2));
-  opacity: 0.75;
+.name[data-side="loss"] {
+  right: calc(100% - var(--room) + 0.875rem);
 }
 
-.margins i[data-lowest] {
-  z-index: 1;
-  bottom: 0;
-  width: 13px;
-  height: 13px;
-  margin-left: -6.5px;
-  border: 2px solid #121824;
-  box-shadow: 0 0 0 1.5px var(--tone, var(--color-ink-2));
-  opacity: 1;
+.name[data-side="profit"] {
+  left: calc(100% - var(--room) + 0.875rem);
+}
+
+@media (hover: hover) {
+  .lane:hover {
+    background: linear-gradient(90deg, transparent, rgb(91 141 239 / 0.09) 20% 80%, transparent);
+  }
+}
+
+.dots {
+  --step: 14px;
+  height: calc(var(--levels) * var(--step) + 12px);
+}
+
+.dot {
+  position: absolute;
+  bottom: calc(var(--level) * var(--step));
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: var(--step);
+  margin-left: -8px;
+  transition: opacity 220ms ease-out;
+}
+
+.tip {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 4px);
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  white-space: nowrap;
+  color: var(--color-ink);
+  background: var(--color-raised);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tip[data-side="loss"] {
+  left: 0;
+}
+
+.tip[data-side="profit"] {
+  right: 0;
+}
+
+@media (hover: hover) {
+  .dot:hover {
+    z-index: 3;
+    opacity: 1;
+  }
+
+  .dot:hover .tip {
+    opacity: 1;
+  }
+}
+
+.strip {
+  display: none;
 }
 
 /* ---------------------------------------------------------------- lit rows */
 
-.row {
+.row,
+.names {
   position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.row > *,
+.names > * {
+  min-width: 0;
+  padding-inline: 1.5rem;
+}
+
+.names {
+  align-items: center;
+  min-height: 3.25rem;
+  border-top: 1px solid var(--color-line);
+  background: rgb(255 255 255 / 0.018);
+}
+
+.product {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  min-height: 5rem;
+  padding-block: 0.75rem;
+}
+
+.cases,
+.caseNames {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  column-gap: 1rem;
+}
+
+.caseNames > span,
+.caseName {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--color-ink-2);
+}
+
+.case {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+
+/* The column names say it already; still there for screen readers. */
+.caseName {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .row::before {
@@ -336,34 +459,13 @@ button.card:active {
   background: color-mix(in srgb, var(--tone, var(--color-ink-3)) 13%, transparent);
 }
 
-/* ---------------------------------------------------------------- a product */
+/* ---------------------------------------------------------------- a bar */
 
-.columns {
-  display: grid;
-  grid-template-columns: minmax(0, 21rem) minmax(0, 1fr) 7rem 7rem;
-  column-gap: 1.75rem;
-}
-
+/* On phones each product has its own bar; elsewhere it is in the picture. */
 .track {
   position: relative;
-  min-height: 24px;
-}
-
-/* The zero line. In every row at the same place and as high as the row, so it reads as one. */
-.zero {
-  position: absolute;
-  inset-block: -1px 0; /* over the divider above, so the line does not break there */
-  left: var(--zero);
-  width: 1px;
-  background: #a9c4f8;
-  opacity: 0.75;
-}
-
-.zero::before {
-  content: "";
-  position: absolute;
-  inset: 0 -9px;
-  background: linear-gradient(90deg, transparent, rgb(91 141 239 / 0.2), transparent);
+  display: none;
+  height: 24px;
 }
 
 /* One part of a band, on one side of zero. It is drawn once, starting at the zero line. */
@@ -469,37 +571,132 @@ button.card:active {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 
-.list[data-draw] .part {
+.sheet[data-draw] .part {
   transition: transform 480ms cubic-bezier(0.2, 0.6, 0.3, 1);
 }
 
-.list[data-draw] .mark {
+.sheet[data-draw] .mark {
   transition: opacity 200ms ease-out 280ms;
 }
 
 @starting-style {
-  .list[data-draw] .part {
+  .sheet[data-draw] .part {
     transform: scaleX(0);
   }
 
-  .list[data-draw] .mark {
+  .sheet[data-draw] .mark {
     opacity: 0;
   }
 }
 
 /* Tablets, and a small desktop beside the sidebar. */
-@container (max-width: 54rem) {
-  .cards {
-    grid-template-columns: 1fr 1fr 1fr 1.25fr;
+@container (max-width: 60rem) {
+  .count {
+    padding-inline: 1rem;
+  }
+
+  .counts {
+    grid-template-columns: repeat(3, auto);
+  }
+
+  .count:last-child {
+    border-right: 0;
+  }
+
+  /* The names need the room; the list has the figures. */
+  .margin {
+    display: none;
+  }
+}
+
+/* Phones. */
+@container (max-width: 40rem) {
+  .counts {
+    grid-template-columns: 1fr;
+  }
+
+  .count {
+    min-height: 2.75rem;
+    border-right: 0;
+    padding-block: 0.375rem;
+  }
+
+  .count + .count {
+    border-top: 1px solid var(--color-line);
+  }
+
+  .undo {
+    margin-left: auto;
+  }
+
+  .lanes,
+  .lined::before,
+  .caseNames {
+    display: none;
+  }
+
+  .picture::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    width: 1px;
+    background: #a9c4f8;
+    opacity: 0.75;
+  }
+
+  .strip {
+    --names: 1rem;
+    --step: 12px;
+    display: block;
+    pointer-events: none;
+  }
+
+  .strip .shape {
+    scale: 0.85;
+  }
+
+  .row,
+  .names {
+    grid-template-columns: 1fr;
+  }
+
+  .row {
     gap: 0.75rem;
+    padding-block: 1rem;
   }
 
-  .columns {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 6rem 6rem;
-    column-gap: 1rem;
+  .row > *,
+  .names > * {
+    padding-inline: 1rem;
   }
 
-  /* Short bands stay visible beside smaller marks. */
+  .product {
+    min-height: 0;
+    padding-block: 0;
+  }
+
+  .track {
+    display: block;
+    margin-inline: 1rem;
+  }
+
+  .case {
+    flex-flow: row wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    text-align: left;
+  }
+
+  .caseName {
+    position: static;
+    flex: 0 0 100%;
+    justify-content: flex-start;
+    height: auto;
+    padding-bottom: 0.125rem;
+    clip-path: none;
+  }
+
   .mark {
     box-shadow: 0 0 0 2px var(--color-surface);
   }
@@ -515,48 +712,16 @@ button.card:active {
   }
 }
 
-@container (max-width: 38rem) {
-  .cards {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .card > .undo {
-    top: 0.75rem;
-    right: 0.75rem;
-  }
-}
-
-/* The narrowest phones: the margin leaves room for the sign that undoes the filter. */
-@container (max-width: 20rem) {
-  .lowest {
-    font-size: 1.625rem;
-  }
-}
-
-@media (max-width: 767px) {
-  .columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
-  }
-
-  .wide {
-    grid-column: 1 / -1;
-  }
-
-  .names {
-    display: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .appear,
-  .sheet::after,
-  .card,
-  .card::before,
-  .card > .undo,
+  .count::before,
+  .count::after,
+  .undo,
+  .lane,
+  .dot,
   .primary,
   .row::before,
-  .list[data-draw] :is(.part, .mark) {
+  .sheet[data-draw] :is(.part, .mark) {
     transition: none;
   }
 }

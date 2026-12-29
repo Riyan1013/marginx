@@ -59,6 +59,17 @@ export function oddityOf({ scenarios, targetCurrency }: StudioAnalysisResponse):
   return `${what}. Check this product's scenarios.`
 }
 
+/** What a losing product would have to sell for, from the engine's own break-even price of the case that loses. */
+export function breakEvenText(data: StudioAnalysisResponse): string | null {
+  const standing = standingOf(data)
+  if (standing !== "loses_now" && standing !== "loses_worst") return null
+  const now = standing === "loses_now"
+  const { sellingPrice } = data.scenarios[now ? "base" : "worst"].breakEven
+  const it = now ? "It" : "The worst case"
+  if (!sellingPrice.possible) return `${it} loses money at any price: fees take 100% or more.`
+  return `${it} breaks even at a price of ${formatMoney(sellingPrice.price, data.targetCurrency)}.`
+}
+
 /** A figure so small that it is rounded to zero still says which side of zero it is on. */
 export function sidedText(text: string, status: ScenarioStatus): string {
   if (status === "BREAK_EVEN" || /[1-9]/.test(text)) return text
@@ -227,4 +238,37 @@ export function bandOf({ scenarios }: StudioAnalysisResponse, scale: Scale): Ban
     cutRight: high > scale.to,
     beyond: base < scale.from ? "left" : base > scale.to ? "right" : null,
   }
+}
+
+// ---------------------------------------------------------------- the picture
+
+/** The same scale with zero in the middle, so the zero line can run straight on through the list. */
+export function evenScale({ from, to }: Scale): Scale {
+  const reach = Math.max(-from, to)
+  return { from: -reach, to: reach }
+}
+
+/** With no more products than this, each one gets a bar and its name. */
+const MOST_NAMED = 6
+
+/** Which products the picture names. With many, only the first few that need attention; the rest are dots. */
+export function pictured<T extends Product>(products: readonly T[]): { named: T[]; dots: T[] } {
+  const answered = products.filter(({ result }) => result.kind === "ok")
+  if (answered.length <= MOST_NAMED) return { named: answered, dots: [] }
+  const named = answered.filter((product) => RANK[groupOf(product)] < RANK.invalid).slice(0, MOST_NAMED - 1)
+  return { named, dots: answered.filter((product) => !named.includes(product)) }
+}
+
+/** How high each dot is stacked, so that no two on one level are closer than `apart`. Every dot keeps its true place. */
+export function levelsOf(places: readonly number[], apart: number): number[] {
+  const last: number[] = []
+  const levels = new Array<number>(places.length).fill(0)
+  const order = places.map((_, index) => index).sort((a, b) => places[a] - places[b])
+  for (const index of order) {
+    const free = last.findIndex((place) => places[index] - place >= apart)
+    const level = free === -1 ? last.length : free
+    last[level] = places[index]
+    levels[index] = level
+  }
+  return levels
 }

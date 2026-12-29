@@ -1,27 +1,14 @@
-/* Market Legends on the dashboard: a display case, lit violet and blue behind the cards, in a gold card frame. */
+/* Market Legends on the dashboard: a quiet strip with the latest cards. Gold belongs to it alone. */
 
 .case {
   container-type: inline-size;
   position: relative;
   overflow: hidden;
-  border: 1px solid transparent;
+  border: 1px solid rgb(233 200 119 / 0.24);
   border-radius: var(--radius-card);
   background:
-    radial-gradient(24rem 14rem at 9rem 60%, rgb(124 92 255 / 0.24), transparent 70%) padding-box,
-    radial-gradient(30rem 14rem at 24rem 120%, rgb(59 130 246 / 0.16), transparent 70%) padding-box,
-    linear-gradient(100deg, #12102a, #0e1120 45%, #0d1019) padding-box,
-    linear-gradient(115deg, rgb(243 226 180 / 0.75), rgb(233 200 119 / 0.22) 30%, rgb(124 92 255 / 0.3) 65%, rgb(233 200 119 / 0.45)) border-box;
-  box-shadow: 0 24px 48px -32px rgb(0 0 0 / 0.8);
-}
-
-/* The second, fine line of a card's frame. */
-.case::after {
-  content: "";
-  position: absolute;
-  inset: 6px;
-  border: 1px solid rgb(233 200 119 / 0.13);
-  border-radius: 10px;
-  pointer-events: none;
+    radial-gradient(18rem 9rem at 7rem 70%, rgb(124 92 255 / 0.16), transparent 70%),
+    var(--color-surface);
 }
 
 .inside {
@@ -32,11 +19,11 @@
 }
 
 .hand {
-  --card: 104px;
+  --card: 78px;
   display: flex;
   flex: none;
-  height: 148px;
-  padding-top: 20px;
+  height: 104px;
+  padding-top: 16px;
   /* Cut the cards at the lower edge only, so they never cover what is below. */
   clip-path: inset(-20px -40px 0);
 }
@@ -84,74 +71,14 @@ a.card:focus-visible {
 }
 
 .title {
-  font-size: 1.375rem;
+  font-size: 1.125rem;
   font-weight: 700;
-  line-height: 1.75rem;
+  line-height: 1.5rem;
   color: #f3e2b4;
-}
-
-/* ---------------------------------------------------------------- tiers */
-
-.tiers {
-  display: grid;
-  flex: none;
-  grid-template-columns: repeat(3, auto);
-  gap: 0.625rem 1.25rem;
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
-  color: var(--color-ink-2);
-}
-
-.tiers li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.gem {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border: 1px solid color-mix(in srgb, var(--gem) 55%, transparent);
-  border-radius: 1.5px;
-  rotate: 45deg;
-}
-
-[data-owned] > .gem {
-  background: var(--gem);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--gem) 70%, transparent);
-}
-
-.count {
-  min-width: 1ch;
-  font-variant-numeric: tabular-nums;
-}
-
-[data-owned] > .count {
-  font-weight: 600;
-  color: #f3e2b4;
-}
-
-[data-owned] > .tier {
-  color: var(--color-ink);
-}
-
-/* ---------------------------------------------------------------- actions */
-
-.actions {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.25rem;
-  text-align: center;
-}
-
-.actions > a {
-  justify-content: center;
 }
 
 .forge {
+  flex: none;
   border: 1px solid rgb(233 200 119 / 0.45);
   color: #f8ecc8;
   background: linear-gradient(180deg, rgb(233 200 119 / 0.24), rgb(233 200 119 / 0.09));
@@ -162,69 +89,25 @@ a.card:focus-visible {
   border-color: rgb(233 200 119 / 0.8);
 }
 
-/* ---------------------------------------------------------------- less room */
-
-/* Measured on the case itself, because the sidebar takes a share of the screen. */
-@container (max-width: 60rem) {
+/* Measured on the strip itself, because the sidebar takes a share of the screen. */
+@container (max-width: 38rem) {
   .inside {
-    gap: 1.25rem;
-    padding-inline: 1.25rem;
-  }
-
-  .hand {
-    --card: 84px;
-    height: 124px;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+    padding: 0 1rem 1rem;
   }
 
   .card:nth-child(3) {
     display: none;
   }
 
-  .title {
-    font-size: 1.125rem;
-    line-height: 1.5rem;
-  }
-
-  /* Only the tiers there are cards in. */
-  .tiers {
-    grid-template-columns: auto;
-    gap: 0.25rem;
-  }
-
-  .tiers li:not([data-owned]) {
-    display: none;
-  }
-}
-
-@container (max-width: 38rem) {
-  .title {
-    font-size: 1rem;
-  }
-
-  .inside {
-    flex-wrap: wrap;
-    gap: 0 1rem;
-    padding-bottom: 1rem;
-  }
-
-  .tiers {
-    display: flex;
-    flex: 0 0 100%;
-    flex-wrap: wrap;
-    gap: 0.375rem 1rem;
-    border-top: 1px solid rgb(233 200 119 / 0.15);
+  .words {
     padding-block: 0.75rem;
   }
 
-  .actions {
+  .forge {
     flex: 1 0 100%;
-    flex-direction: row;
-    gap: 0.5rem;
-  }
-
-  .actions:not(.tiers + .actions) {
-    border-top: 1px solid rgb(233 200 119 / 0.15);
-    padding-top: 0.75rem;
+    justify-content: center;
   }
 }
 

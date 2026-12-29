@@ -1,8 +1,8 @@
 "use client"
 
 /**
- * Market Legends on the dashboard: a display case with the latest cards from this
- * browser and the tiers collected so far. Read-only: it shows stored cards and never forges, recalculates or
+ * Market Legends on the dashboard: the latest cards from this browser and the way to
+ * the next one. Read-only: it shows stored cards and never forges, recalculates or
  * requests artwork.
  */
 
@@ -15,7 +15,7 @@ import { cardData } from "@/lib/legends/forge"
 import { type LegendRecord, shownImageId, useCollection, useImageUrl } from "@/lib/legends/store"
 import styles from "./dashboard-panel.module.css"
 import { LegendCard } from "./legend-card"
-import { CardBack, TIER_LABEL, TIER_ORDER, TierDot, tierColor } from "./world/world-ui"
+import { CardBack, TIER_LABEL, TierDot } from "./world/world-ui"
 import "./legends.css"
 import "./world/world.css"
 
@@ -38,23 +38,6 @@ function SmallCard({ record, index }: { record: LegendRecord; index: number }) {
     >
       <LegendCard data={cardData(record)} category={record.category} art={art} accent={destinationOf(record.market).accent} interactive={false} />
     </Link>
-  )
-}
-
-/** Every tier, with the number of cards in it. */
-function Tiers({ cards }: { cards: readonly LegendRecord[] }) {
-  return (
-    <ul aria-label="Cards by tier" className={styles.tiers}>
-      {TIER_ORDER.map((tier) => {
-        const count = cards.filter((record) => record.result.card.tier === tier).length
-        return (
-          <li key={tier} data-owned={count > 0 || undefined} style={{ "--gem": tierColor(tier) } as CSSProperties}>
-            <i aria-hidden="true" className={styles.gem} />
-            <span className={styles.count}>{count}</span> <span className={styles.tier}>{TIER_LABEL[tier]}</span>
-          </li>
-        )
-      })}
-    </ul>
   )
 }
 
@@ -94,18 +77,9 @@ export function LegendsDashboardPanel() {
           )}
         </div>
 
-        {latest && <Tiers cards={cards} />}
-
-        <div className={styles.actions}>
-          <Link href="/legends/forge" className={`${BUTTON} ${styles.forge}`}>
-            Forge a card <Icon.ArrowRight />
-          </Link>
-          {latest && (
-            <Link href="/legends/collection" className={`${BUTTON} text-[#f3e2b4] hover:bg-[#e9c877]/10`}>
-              {cards.length === 1 ? "Open collection" : `See all ${cards.length} cards`}
-            </Link>
-          )}
-        </div>
+        <Link href="/legends/forge" className={`${BUTTON} ${styles.forge}`}>
+          Forge a card <Icon.ArrowRight />
+        </Link>
       </div>
     </section>
   )
