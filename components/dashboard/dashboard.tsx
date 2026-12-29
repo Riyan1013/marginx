@@ -19,13 +19,16 @@ import type { EngineResult } from "@/lib/analyses/use-engine-results"
 import { COST_MODEL_ENABLED } from "@/lib/costmodel/config"
 import {
   type Filter,
+  type Scale,
   type Summary,
-  ZERO,
   bandOf,
   byAttention,
   hasWorstCase,
   matches,
+  oddityOf,
+  placeOf,
   rateDateText,
+  scaleOf,
   sidedText,
   standingOf,
   summarise,
@@ -129,52 +132,52 @@ function gapsIn(summary: Summary<SavedProduct>): string[] {
   return [
     ...some(summary.waiting, "is still being calculated.", "are still being calculated."),
     ...some(summary.invalid, "has inputs to fix.", "have inputs to fix."),
-    ...some(summary.noWorstCase, "has no separate worst case.", "have no separate worst case."),
   ]
 }
 
 // ---------------------------------------------------------------- products
 
 /** Lowest to highest margin on one scale for all products, with a dot for Base. The row says the same in words and figures. */
-function ProfitBand({ data }: { data: StudioAnalysisResponse }) {
-  const { from, to, base, cutLeft, cutRight } = bandOf(data)
-  const crosses = from < ZERO && to > ZERO
+function ProfitBand({ data, scale }: { data: StudioAnalysisResponse; scale: Scale }) {
+  const { from, to, base, cutLeft, cutRight, beyond } = bandOf(data, scale)
+  const zero = placeOf(0, scale)
+  const crosses = from < zero && to > zero
   const tone = standingOf(data) === "loses_now" ? "now" : "worst"
   return (
     <>
-      {to < ZERO && (
-        <span className={cx(styles.part, styles.stem)} data-side="loss" data-tone={tone} data-cut={cutLeft ? "left" : undefined} style={{ left: `${to}%`, right: `${100 - ZERO}%` }} />
+      {to < zero && (
+        <span className={cx(styles.part, styles.stem)} data-side="loss" data-tone={tone} data-cut={cutLeft ? "left" : undefined} style={{ left: `${to}%`, right: `${100 - zero}%` }} />
       )}
-      {from > ZERO && (
-        <span className={cx(styles.part, styles.stem)} data-side="profit" data-cut={cutRight && from === 100 ? "right" : undefined} style={{ left: `${ZERO}%`, right: `${100 - from}%` }} />
+      {from > zero && (
+        <span className={cx(styles.part, styles.stem)} data-side="profit" data-cut={cutRight && from === 100 ? "right" : undefined} style={{ left: `${zero}%`, right: `${100 - from}%` }} />
       )}
-      {from < ZERO && (
+      {from < zero && (
         <span
           className={styles.part}
           data-side="loss"
           data-tone={tone}
           data-crosses={crosses || undefined}
           data-cut={cutLeft ? "left" : undefined}
-          style={{ left: `${from}%`, right: `${100 - Math.min(to, ZERO)}%` }}
+          style={{ left: `${from}%`, right: `${100 - Math.min(to, zero)}%` }}
         />
       )}
-      {to > ZERO && (
+      {to > zero && (
         <span
           className={styles.part}
           data-side="profit"
           data-crosses={crosses || undefined}
           data-cut={cutRight ? "right" : undefined}
-          style={{ left: `${Math.max(from, ZERO)}%`, right: `${100 - to}%` }}
+          style={{ left: `${Math.max(from, zero)}%`, right: `${100 - to}%` }}
         />
       )}
-      <span className={styles.dot} data-loss={tone === "now" || undefined} style={{ left: `${base}%` }} />
+      <span className={styles.dot} data-loss={tone === "now" || undefined} data-beyond={beyond ?? undefined} style={{ left: `${base}%` }} />
     </>
   )
 }
 
-function Track({ children }: { children: ReactNode }) {
+function Track({ scale, children }: { scale: Scale; children: ReactNode }) {
   return (
-    <span aria-hidden="true" className={cx(styles.track, styles.wide, "block", !children && "max-md:hidden")} style={{ "--zero": `${ZERO}%` } as CSSProperties}>
+    <span aria-hidden="true" className={cx(styles.track, styles.wide, "block", !children && "max-md:hidden")} style={{ "--zero": `${placeOf(0, scale)}%` } as CSSProperties}>
       <span className={styles.zero} />
       {children}
     </span>
@@ -201,10 +204,11 @@ function Profit({ scenario, currency }: { scenario: ScenarioResult; currency: st
   )
 }
 
-function ProductRow({ product, today }: { product: SavedProduct; today: string }) {
+function ProductRow({ product, scale, today }: { product: SavedProduct; scale: Scale; today: string }) {
   const { analysis, result } = product
   const data = result.kind === "ok" ? result.data : null
   const standing = data && standingOf(data)
+  const oddity = data && oddityOf(data)
   const verdict = data
     ? verdictOf(data)
     : { loading: "Calculating", invalid: "Inputs need fixing", unreachable: "No answer from the engine yet", ok: "" }[result.kind]
@@ -219,11 +223,12 @@ function ProductRow({ product, today }: { product: SavedProduct; today: string }
         <span className={cx("flex min-w-0 flex-col justify-center gap-0.5 md:py-3", styles.wide)}>
           <span className="line-clamp-2 text-[15px] font-medium leading-5 text-ink">{analysis.name}</span>
           <span className={cx("text-[13px] leading-[18px]", attention)}>{verdict}</span>
+          {oddity && <span className="text-[13px] leading-[18px] text-warn">{oddity}</span>}
           <span className="text-xs leading-4 text-ink-2">
             {analysis.form.sourceCurrency} to {analysis.form.targetCurrency}. {rateDateText(analysis.form.rateOrigin, today)}
           </span>
         </span>
-        <Track>{data && <ProfitBand data={data} />}</Track>
+        <Track scale={scale}>{data && <ProfitBand data={data} scale={scale} />}</Track>
         {data ? (
           <>
             <Figure label="Base profit" tone={cx("font-semibold", standing === "loses_now" ? "text-loss" : "text-ink")}>
@@ -241,7 +246,7 @@ function ProductRow({ product, today }: { product: SavedProduct; today: string }
                 <span className="text-[13px]">Same as Base</span>
               </Figure>
             )}
-            <Figure label="Base margin" tone="text-ink">
+            <Figure label="Base margin" tone={standing === "loses_now" ? "text-loss" : "text-ink"}>
               <FadeOnChange>{sidedText(formatPercent(data.scenarios.base.profitMarginPercent), data.scenarios.base.status)}</FadeOnChange>
             </Figure>
             {data.scenarios.best.changedFields.length > 0 && (
@@ -259,15 +264,16 @@ function ProductRow({ product, today }: { product: SavedProduct; today: string }
   )
 }
 
-function ColumnNames() {
+function ColumnNames({ scale }: { scale: Scale }) {
+  const zero = placeOf(0, scale)
   return (
     <div aria-hidden="true" className={cx("px-6 text-xs leading-8 text-ink-2", styles.columns, styles.names)}>
       <span>Product</span>
       <span className="relative block h-8">
-        <span className="absolute" style={{ right: `calc(${100 - ZERO}% + 12px)` }}>
+        <span className="absolute" style={{ right: `calc(${100 - zero}% + 12px)` }}>
           Loss
         </span>
-        <span className="absolute" style={{ left: `calc(${ZERO}% + 12px)` }}>
+        <span className="absolute" style={{ left: `calc(${zero}% + 12px)` }}>
           Profit
         </span>
       </span>
@@ -331,6 +337,9 @@ function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
 
   const products = byAttention(analyses.map((analysis) => ({ key: analysis.id, analysis, result: results[analysis.id] })))
   const summary = summarise(products)
+  // From all products, so a filter never changes a band.
+  const scale = scaleOf(products)
+  const arrows = products.some(({ result }) => result.kind === "ok" && bandOf(result.data, scale).beyond)
   const open = summary.waiting + summary.unanswered
   const ready = open === 0
   useEffect(() => {
@@ -370,7 +379,7 @@ function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
             Your products
           </h2>
           <p className="text-[13px] leading-[18px] text-ink-2">
-            Quick estimate per unit. Each band runs from the lowest to the highest margin. The dot is Base.
+            Quick estimate per unit. Each band runs from the lowest to the highest margin. The dot is Base{arrows ? ", or an arrow when it is beyond the scale." : "."}
           </p>
           {gaps.length > 0 && <p className="text-[13px] leading-[18px] text-ink-2">{gaps.join(" ")}</p>}
         </div>
@@ -387,10 +396,10 @@ function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
         )}
       </div>
 
-      <ColumnNames />
+      <ColumnNames scale={scale} />
       <ul ref={list} className={styles.list} data-draw={drawn ? undefined : ""}>
         {rows.map((product) => (
-          <ProductRow key={product.key} product={product} today={today} />
+          <ProductRow key={product.key} product={product} scale={scale} today={today} />
         ))}
       </ul>
       {filter && shown.length === 0 && (

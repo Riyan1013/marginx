@@ -3,6 +3,7 @@
  * results: it picks, counts and sorts them, and never works out a figure.
  */
 
+import { formatMoney } from "../studio/format"
 import { type RateOrigin, MAX_AGE_DAYS, daysBetween, longDate } from "../studio/rates"
 import type { ScenarioStatus, StudioAnalysisResponse } from "../../types/studio"
 import type { EngineResult } from "../analyses/use-engine-results"
@@ -33,10 +34,29 @@ export function verdictOf(data: StudioAnalysisResponse): string {
   if (base.status === "LOSS") return "Loses money now"
   const now = base.status === "BREAK_EVEN" ? "Breaks even now" : "Profitable now"
   if (worst.status === "LOSS") return `${now}, loses money in the worst case`
-  if (standingOf(data) === "loses_best") return `${now}, but the best case loses money: check its inputs`
+  if (standingOf(data) === "loses_best") return `${now}, but the best case loses money`
   if (!hasWorstCase(data)) return `${now}, no separate worst case`
   if (worst.status === "BREAK_EVEN") return `${now}, breaks even in the worst case`
   return base.status === "BREAK_EVEN" ? `${now}, profitable in the worst case` : "Profitable now and in the worst case"
+}
+
+/**
+ * Scenarios that contradict their names, usually because one was left behind when Base changed.
+ * Only pointed out: the figures stay as the user entered them. Differences too small to show do not count.
+ */
+export function oddityOf({ scenarios, targetCurrency }: StudioAnalysisResponse): string | null {
+  const { best, base, worst } = scenarios
+  const money = ({ netProfit }: { netProfit: number }) => formatMoney(netProfit, targetCurrency)
+  const worstIsBetter = worst.netProfit > base.netProfit && money(worst) !== money(base)
+  const bestIsWorse = best.netProfit < base.netProfit && money(best) !== money(base)
+  if (!worstIsBetter && !bestIsWorse) return null
+  const what =
+    worstIsBetter && bestIsWorse
+      ? "Worst case is better than Base, and best case is worse"
+      : worstIsBetter
+        ? "Worst case is better than Base"
+        : "Best case is worse than Base"
+  return `${what}. Check this product's scenarios.`
 }
 
 /** A figure so small that it is rounded to zero still says which side of zero it is on. */
@@ -62,10 +82,11 @@ export interface Product {
 }
 
 /** Those needing attention first; the ones without figures last, as nothing is known about them yet. */
-const RANK: Record<Standing | Exclude<EngineResult["kind"], "ok">, number> = {
+const RANK: Record<Standing | "odd" | Exclude<EngineResult["kind"], "ok">, number> = {
   loses_now: 0,
   loses_worst: 1,
   loses_best: 2,
+  odd: 2,
   invalid: 3,
   breaks_even: 4,
   profitable: 5,
@@ -73,7 +94,11 @@ const RANK: Record<Standing | Exclude<EngineResult["kind"], "ok">, number> = {
   loading: 7,
 }
 
-const groupOf = ({ result }: Product) => (result.kind === "ok" ? standingOf(result.data) : result.kind)
+function groupOf({ result }: Product): keyof typeof RANK {
+  if (result.kind !== "ok") return result.kind
+  const standing = standingOf(result.data)
+  return RANK[standing] > RANK.odd && oddityOf(result.data) ? "odd" : standing
+}
 
 /** Within a group the lowest margin comes first. A margin has no currency, so products compare fairly. */
 function marginOf(product: Product): number {
@@ -88,7 +113,7 @@ export function byAttention<T extends Product>(products: readonly T[]): T[] {
 
 export type Filter = "loses_now" | "loses_worst"
 
-/** "Lose money in worst case" includes products that lose money already: their worst case does too. */
+/** "Lose money in worst case" includes products that lose money already, when their worst case does too. */
 export function matches({ result }: Product, filter: Filter): boolean {
   if (result.kind !== "ok") return false
   const { base, worst } = result.data.scenarios
@@ -101,8 +126,6 @@ export interface Summary<T extends Product> {
   losesWorst: number
   /** The product with the lowest Base margin. */
   lowest: T | null
-  /** Calculated, but without a worst case of its own. */
-  noWorstCase: number
   /** The inputs need fixing. */
   invalid: number
   /** No answer yet: still calculating, or the engine did not answer. */
@@ -123,7 +146,6 @@ export function summarise<T extends Product>(products: readonly T[]): Summary<T>
     losesNow: count((product) => matches(product, "loses_now")),
     losesWorst: count((product) => matches(product, "loses_worst")),
     lowest: lowest?.product ?? null,
-    noWorstCase: count(({ result }) => result.kind === "ok" && !hasWorstCase(result.data)),
     invalid: count(({ result }) => result.kind === "invalid"),
     waiting: count(({ result }) => result.kind === "loading"),
     unanswered: count(({ result }) => result.kind === "unreachable"),
@@ -133,15 +155,40 @@ export function summarise<T extends Product>(products: readonly T[]): Summary<T>
 // ---------------------------------------------------------------- the band
 
 /** The margins at the two ends of every band's track. One scale for all products, so they compare. */
-export const TRACK = { from: -60, to: 90 }
-
-/** Where a margin sits on the track, 0 to 100. Layout only; margins beyond an end sit on it. */
-export function placeOf(margin: number): number {
-  const place = ((margin - TRACK.from) / (TRACK.to - TRACK.from)) * 100
-  return Math.min(Math.max(place, 0), 100)
+export interface Scale {
+  from: number
+  to: number
 }
 
-export const ZERO = placeOf(0)
+/** Margins up to this far from zero are never extreme. */
+const ORDINARY = 50
+/** The shorter side of zero keeps at least this share of the longer one. */
+const SHORT_SIDE = 0.25
+
+const marginsOf = ({ worst, base, best }: StudioAnalysisResponse["scenarios"]) =>
+  [worst, base, best].map((scenario) => scenario.profitMarginPercent)
+
+/**
+ * Fits the products' own margins, so the bands use the width there is. Up to a quarter of them can be
+ * far beyond the rest without squashing it: their bands end at the edge and fade out there.
+ */
+export function scaleOf(products: readonly Product[]): Scale {
+  const margins = products.flatMap(({ result }) => (result.kind === "ok" ? [marginsOf(result.data.scenarios)] : []))
+  if (margins.length === 0) return { from: -ORDINARY, to: ORDINARY }
+  const reaches = margins.map((three) => Math.max(...three.map(Math.abs))).sort((a, b) => a - b)
+  const limit = Math.max(2 * reaches[Math.floor((reaches.length - 1) * 0.75)], ORDINARY)
+  const all = margins.flat()
+  const loss = Math.min(Math.max(...all.map((margin) => -margin), 0), limit)
+  const profit = Math.min(Math.max(...all, 0), limit)
+  // Everything at exactly zero: any scale will do.
+  const longer = Math.max(loss, profit) || ORDINARY
+  return { from: -Math.max(loss, longer * SHORT_SIDE), to: Math.max(profit, longer * SHORT_SIDE) }
+}
+
+/** Where a margin sits on the track, 0 to 100. Layout only; margins beyond an end sit on it. */
+export function placeOf(margin: number, { from, to }: Scale): number {
+  return Math.min(Math.max(((margin - from) / (to - from)) * 100, 0), 100)
+}
 
 export interface Band {
   from: number
@@ -150,18 +197,22 @@ export interface Band {
   /** The band goes on beyond the end of the track. */
   cutLeft: boolean
   cutRight: boolean
+  /** Base itself is beyond the end of the track. */
+  beyond: "left" | "right" | null
 }
 
 /** From the lowest to the highest of the three margins, whatever they are called. */
-export function bandOf({ scenarios }: StudioAnalysisResponse): Band {
-  const margins = [scenarios.worst, scenarios.base, scenarios.best].map((scenario) => scenario.profitMarginPercent)
+export function bandOf({ scenarios }: StudioAnalysisResponse, scale: Scale): Band {
+  const margins = marginsOf(scenarios)
   const low = Math.min(...margins)
   const high = Math.max(...margins)
+  const base = scenarios.base.profitMarginPercent
   return {
-    from: placeOf(low),
-    to: placeOf(high),
-    base: placeOf(scenarios.base.profitMarginPercent),
-    cutLeft: low < TRACK.from,
-    cutRight: high > TRACK.to,
+    from: placeOf(low, scale),
+    to: placeOf(high, scale),
+    base: placeOf(base, scale),
+    cutLeft: low < scale.from,
+    cutRight: high > scale.to,
+    beyond: base < scale.from ? "left" : base > scale.to ? "right" : null,
   }
 }
