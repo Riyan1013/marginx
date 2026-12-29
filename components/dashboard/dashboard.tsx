@@ -2,7 +2,7 @@
 
 /**
  * Home page. Shows only real things:
- * - KPIs from the user's saved analyses, each recalculated live by the engine
+ * - KPIs from the user's saved analyses, each a quick estimate recalculated live by the engine
  *   (counts, and one plain average of engine-reported margins; no other maths);
  * - a featured analysis (the latest saved one, else the labelled demo) with
  *   its engine results and its engine-calculated profit-vs-exchange-rate curve;
@@ -20,15 +20,18 @@ import { ENGINE_STATUS_DOT, ENGINE_STATUS_TEXT, useEngineStatus } from "@/compon
 import { SCENARIO_META } from "@/components/studio/scenario-meta"
 import { LegendsDashboardPanel } from "@/components/legends/dashboard-panel"
 import { FxCurveChart, useSensitivity } from "@/components/studio/sensitivity-panel"
-import { Card, Icon, SectionLabel, Skeleton, StatusPill, STATUS_TEXT, cx } from "@/components/studio/ui"
+import { Card, Icon, SectionLabel, Skeleton, STATUS_TEXT, cx } from "@/components/studio/ui"
 import { type AnalystStatus, useAnalystStatus } from "@/lib/analyst/api"
 import { type SavedAnalysis, useHydrated, useSavedAnalyses } from "@/lib/analyses/store"
-import { type EngineResult, useEngineResults } from "@/lib/analyses/use-engine-results"
+import type { EngineResult } from "@/lib/analyses/use-engine-results"
+import { rateDateText, standingOf, verdictOf } from "@/lib/dashboard/products"
+import { useLiveResults } from "@/lib/dashboard/use-live-results"
 import { LEGENDS_ENABLED } from "@/lib/legends/config"
 import { DEMO_FORM } from "@/lib/studio/demo"
 import { type StudioForm, buildRequest } from "@/lib/studio/form"
 import { formatMoney, formatPercent, formatRate } from "@/lib/studio/format"
 import { adverseDirection, rateUnit } from "@/lib/studio/quote"
+import { localToday } from "@/lib/studio/rates"
 import type { ScenarioKey, StudioAnalysisResponse, StudioSensitivityResponse } from "@/types/studio"
 
 const RECENT_LIMIT = 4
@@ -90,6 +93,16 @@ function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "ne
 
 function Dot({ className }: { className: string }) {
   return <span className={cx("h-2 w-2 shrink-0 rounded-full", className)} aria-hidden="true" />
+}
+
+/** Base and worst case together, so a loss in the worst case is never behind a "Profitable". */
+function Verdict({ data }: { data: StudioAnalysisResponse }) {
+  const standing = standingOf(data)
+  return (
+    <span className={cx("text-[12px] leading-4", standing === "loses_now" ? "text-loss" : standing === "loses_worst" ? "text-warn" : "text-ink-2")}>
+      {verdictOf(data)}
+    </span>
+  )
 }
 
 // ---------------------------------------------------------------- header
@@ -171,8 +184,9 @@ function Kpis({
   results: Record<string, EngineResult>
 }) {
   const saved = analyses.map((analysis) => results[analysis.id] ?? { kind: "loading" as const })
-  const loading = !hydrated || saved.some((result) => result.kind === "loading")
   const ok = saved.flatMap((result) => (result.kind === "ok" ? [result.data] : []))
+  const waiting = saved.filter((result) => result.kind === "loading").length
+  const loading = !hydrated || (waiting > 0 && ok.length === 0)
   const unreachable = saved.some((result) => result.kind === "unreachable")
   const needFix = saved.filter((result) => result.kind === "invalid").length
   const empty = hydrated && analyses.length === 0
@@ -212,7 +226,7 @@ function Kpis({
         value={average !== null ? formatPercent(average) : undefined}
         detail={
           average !== null
-            ? `Simple average across ${margins.length} ${margins.length === 1 ? "analysis" : "analyses"}`
+            ? `Quick estimate, simple average across ${margins.length} of ${analyses.length}`
             : why
         }
       />
@@ -229,17 +243,17 @@ function Kpis({
           ) : undefined
         }
         valueClass={ok.length > 0 && profitable === ok.length ? "text-profit" : undefined}
-        detail={ok.length > 0 ? "Base scenario in profit" : why}
+        detail={ok.length > 0 ? `In Base. In the worst case: ${ok.filter((data) => data.scenarios.worst.status === "PROFITABLE").length}` : why}
       />
       <Kpi
         label="Latest analysis profit"
         icon={<Icon.Sparkle className="h-4 w-4" />}
-        loading={loading && !empty}
+        loading={!hydrated || (!empty && (!latest || latest.kind === "loading"))}
         value={latestData ? formatMoney(latestData.scenarios.base.netProfit, latestData.targetCurrency) : undefined}
         valueClass={latestData ? STATUS_TEXT[latestData.scenarios.base.status] : undefined}
         detail={
           latestData && analyses[0]
-            ? `Per unit, Base · ${analyses[0].name}`
+            ? `Quick estimate per unit. ${verdictOf(latestData)}.`
             : latest?.kind === "invalid"
               ? "Latest analysis needs attention"
               : why
@@ -280,7 +294,7 @@ function FeaturedFigures({ data }: { data: StudioAnalysisResponse }) {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">Net profit per unit · Base</span>
+          <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">Quick estimate per unit · Base</span>
           <span
             className={cx(
               "font-mono text-[40px] font-semibold leading-none tabular-nums tracking-[-0.03em]",
@@ -297,7 +311,7 @@ function FeaturedFigures({ data }: { data: StudioAnalysisResponse }) {
           </span>
         </div>
         <div className="pb-1">
-          <StatusPill status={base.status} />
+          <Verdict data={data} />
         </div>
       </div>
 
@@ -371,6 +385,7 @@ function FeaturedAnalysis({ featured, result }: { featured: Featured | null; res
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
             <Corridor source={featured.form.sourceCurrency} target={featured.form.targetCurrency} />
             <span>{featured.caption}</span>
+            <span>{rateDateText(featured.form.rateOrigin, localToday())}</span>
           </div>
         )}
       </div>
@@ -594,7 +609,7 @@ function RecentRow({ analysis, result }: { analysis: SavedAnalysis; result: Engi
             <span className="font-mono">
               {analysis.form.sourceCurrency}→{analysis.form.targetCurrency}
             </span>
-            · {savedCaption(analysis.savedAt)}
+            {rateDateText(analysis.form.rateOrigin, localToday())}
           </span>
         </div>
         {!result || result.kind === "loading" ? (
@@ -604,8 +619,8 @@ function RecentRow({ analysis, result }: { analysis: SavedAnalysis; result: Engi
             <span className={cx("font-mono text-sm font-semibold tabular-nums", STATUS_TEXT[data.scenarios.base.status])}>
               {formatMoney(data.scenarios.base.netProfit, data.targetCurrency)}
             </span>
-            <span className="hidden sm:inline-flex">
-              <StatusPill status={data.scenarios.base.status} />
+            <span className="max-w-[9rem] text-right sm:max-w-none">
+              <Verdict data={data} />
             </span>
           </div>
         ) : (
@@ -631,7 +646,7 @@ function RecentAnalyses({
   return (
     <Card className="flex flex-col gap-3 p-5">
       <div className="flex items-center justify-between px-1">
-        <SectionLabel>Recent analyses</SectionLabel>
+        <SectionLabel>Recent analyses, quick estimate</SectionLabel>
         <Link href="/analyses" className="text-[13px] font-medium text-accent hover:underline">
           View all
         </Link>
@@ -714,9 +729,6 @@ function SystemStatus({ analyst }: { analyst: AnalystStatus }) {
         <StatusRow title="AI Analyst" dot={ai.dot} state={aiAvailable ? "Available" : ai.text}>
           {analyst.kind === "ok" && aiAvailable ? `${ai.text}${analyst.model ? ` · ${analyst.model}` : ""}` : undefined}
         </StatusRow>
-        <StatusRow title="Decimal engine" dot="bg-warn" state="In development">
-          Modular, Decimal-precision engine. Not used for any result yet.
-        </StatusRow>
       </div>
     </Card>
   )
@@ -735,12 +747,14 @@ export default function Dashboard() {
     : analyses.length > 0
       ? analyses.map((analysis) => ({ key: analysis.id, form: analysis.form }))
       : [{ key: "demo", form: DEMO_FORM }]
-  const results = useEngineResults(inputs)
+  const results = useLiveResults(inputs)
   const featuredResult = featured ? results[featured.key] : undefined
 
   const built = featured ? buildRequest(featured.form) : null
   const request = built?.kind === "ok" ? built.request : null
-  const sensitivity = useSensitivity(request, "base")
+  // Asked for once the engine has answered for this product, so the curve comes back with the figures.
+  const curve = useSensitivity(featuredResult?.kind === "ok" ? request : null, "base")
+  const sensitivity = { ...curve, failed: curve.failed || featuredResult?.kind === "unreachable" }
 
   return (
     <main className="mx-auto flex w-full max-w-screen-xl flex-col gap-6 p-4 sm:p-8">
