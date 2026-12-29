@@ -149,6 +149,27 @@ export const Icon = {
       <path d="m20 20-4.4-4.4" />
     </Svg>
   ),
+  Rows: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="4" y="4.5" width="16" height="15" rx="2" />
+      <path d="M4 9.5h16M4 14.5h16M10 9.5v10" />
+    </Svg>
+  ),
+  Upload: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M12 16V4.5M7.5 8.5 12 4l4.5 4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" />
+    </Svg>
+  ),
+  Download: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M12 4v11.5M7.5 11.5 12 16l4.5-4.5M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" />
+    </Svg>
+  ),
+  Close: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="m6 6 12 12M18 6 6 18" />
+    </Svg>
+  ),
   /** Two opposed arrows: swap or flip. */
   Swap: (p: IconProps) => (
     <Svg {...p}>

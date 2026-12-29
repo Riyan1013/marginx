@@ -450,7 +450,8 @@ source_per_target:  r* = S / D          target_per_source:  r* = D / S
 These are today's formulas (`service.py` `_break_even_fx`), extended with the new selling-currency
 costs inside `D`. The same rules carry over:
 - it is not applicable when `S = 0`, for example in scope B, including example 10;
-- it is unreachable when `D ≤ 0`;
+- it is unreachable when `D ≤ 0`, or when `D` is only calculation residue: at most `1e-40`, the
+  status tolerance in section 9;
 - the cushion is the adverse move as a percentage of the current rate, negative when the run already
   loses money.
 
