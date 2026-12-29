@@ -1,724 +1,552 @@
 "use client"
 
 /**
- * Home page. Shows only real things:
- * - KPIs from the user's saved analyses, each recalculated live by the engine
- *   (counts, and one plain average of engine-reported margins; no other maths);
- * - a featured analysis (the latest saved one, else the labelled demo) with
- *   its engine results and its engine-calculated profit-vs-exchange-rate curve;
- * - shortcuts into the Studio, with live hints from the same engine data;
- * - the engine's and the AI Analyst's actual status.
- * No illustrative or hardcoded figures. Before anything is saved, KPIs show
- * empty states and the featured analysis is the demo, marked "Demo".
+ * Home page. It answers one question: which of my products need attention?
+ *
+ * Zero is in the middle of the page. One line runs from the picture of all
+ * products down through the list: losses on its left, profits on its right.
+ *
+ * Every saved analysis is calculated live by the engine as a quick estimate.
+ * The page picks, counts and sorts those results and shows when each exchange
+ * rate is from; it works out no figures and never adds up money.
  */
 
 import Link from "next/link"
-import type { ReactNode } from "react"
-import { savedCaption } from "@/components/analyses/analysis-list"
-import { NewAnalysisLink } from "@/components/analyses/saved-analyses"
-import { ENGINE_STATUS_DOT, ENGINE_STATUS_TEXT, useEngineStatus } from "@/components/shell/engine-status"
-import { SCENARIO_META } from "@/components/studio/scenario-meta"
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { LegendsDashboardPanel } from "@/components/legends/dashboard-panel"
-import { FxCurveChart, useSensitivity } from "@/components/studio/sensitivity-panel"
-import { Card, Icon, SectionLabel, Skeleton, StatusPill, STATUS_TEXT, cx } from "@/components/studio/ui"
-import { type AnalystStatus, useAnalystStatus } from "@/lib/analyst/api"
+import { useEngineStatus } from "@/components/shell/engine-status"
+import { Button, FadeOnChange, Icon, cx } from "@/components/studio/ui"
 import { type SavedAnalysis, useHydrated, useSavedAnalyses } from "@/lib/analyses/store"
-import { type EngineResult, useEngineResults } from "@/lib/analyses/use-engine-results"
+import type { EngineResult } from "@/lib/analyses/use-engine-results"
+import { COST_MODEL_ENABLED } from "@/lib/costmodel/config"
+import {
+  type Scale,
+  type StatusFilter,
+  type Summary,
+  bandOf,
+  breakEvenText,
+  byAttention,
+  evenScale,
+  filtered,
+  hasWorstCase,
+  levelsOf,
+  oddityOf,
+  pictured,
+  placeOf,
+  rateDateText,
+  scaleOf,
+  sidedText,
+  standingOf,
+  summarise,
+  verdictOf,
+} from "@/lib/dashboard/products"
+import { useLiveResults } from "@/lib/dashboard/use-live-results"
 import { LEGENDS_ENABLED } from "@/lib/legends/config"
-import { DEMO_FORM } from "@/lib/studio/demo"
-import { type StudioForm, buildRequest } from "@/lib/studio/form"
-import { formatMoney, formatPercent, formatRate } from "@/lib/studio/format"
-import { adverseDirection, rateUnit } from "@/lib/studio/quote"
-import type { ScenarioKey, StudioAnalysisResponse, StudioSensitivityResponse } from "@/types/studio"
+import { formatMoney, formatPercent } from "@/lib/studio/format"
+import { localToday } from "@/lib/studio/rates"
+import type { ScenarioResult, StudioAnalysisResponse } from "@/types/studio"
+import styles from "./dashboard.module.css"
 
-const RECENT_LIMIT = 4
-const SCENARIOS: readonly ScenarioKey[] = ["best", "base", "worst"]
+/** Rows shown before "Show all", unless that would hide only one or two. */
+const FIRST_ROWS = 6
+const MOST_ROWS = 8
+/** Long enough for the last band to be drawn. */
+const DRAWN_MS = 900
+/** In percent of the picture's width: a little more than a dot is wide. */
+const DOTS_APART = 2.6
 
-interface Featured {
+interface SavedProduct {
   key: string
-  name: string
-  form: StudioForm
-  href: string
-  isDemo: boolean
-  caption: string
+  analysis: SavedAnalysis
+  result: EngineResult
 }
 
-function featuredFrom(analyses: readonly SavedAnalysis[]): Featured {
-  const latest = analyses[0]
-  if (latest) {
-    return {
-      key: latest.id,
-      name: latest.name,
-      form: latest.form,
-      href: `/studio?analysis=${encodeURIComponent(latest.id)}`,
-      isDemo: false,
-      caption: savedCaption(latest.savedAt),
-    }
-  }
-  return { key: "demo", name: DEMO_FORM.productName, form: DEMO_FORM, href: "/studio", isDemo: true, caption: "Example analysis" }
+const hrefOf = ({ key }: SavedProduct) => `/studio?analysis=${encodeURIComponent(key)}`
+
+interface Count {
+  filter: StatusFilter
+  tone: Tone
+  one: string
+  many: string
+  /** The heading of the filtered list, and the end of "No product ..." when it is empty. */
+  heading: string
+  none: string
 }
 
-// ---------------------------------------------------------------- small pieces
+const COUNTS: readonly Count[] = [
+  { filter: "loses_now", tone: "loss", one: "loses money now", many: "lose money now", heading: "Products losing money now", none: "loses money now" },
+  {
+    filter: "loses_worst",
+    tone: "risk",
+    one: "loses money in the worst case",
+    many: "lose money in the worst case",
+    heading: "Products losing money in the worst case",
+    none: "loses money in the worst case",
+  },
+  {
+    filter: "always_profitable",
+    tone: "profit",
+    one: "is profitable in every case",
+    many: "are profitable in every case",
+    heading: "Products profitable in every case",
+    none: "is profitable in every case",
+  },
+]
 
-const LINK_PRIMARY =
-  "inline-flex items-center gap-2 rounded-input bg-accent px-3 py-2 text-[13px] font-medium text-canvas hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-const LINK_SECONDARY =
-  "inline-flex items-center gap-2 rounded-input border border-line bg-raised px-3 py-2 text-[13px] font-medium text-ink hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+/** One colour and one shape per meaning, on the counts, the picture and the rows. */
+type Tone = "loss" | "risk" | "profit"
 
-function Corridor({ source, target }: { source: string; target: string }) {
+function toneOf({ result }: { result: EngineResult }): Tone | undefined {
+  if (result.kind !== "ok") return undefined
+  const standing = standingOf(result.data)
+  if (standing === "loses_now") return "loss"
+  if (standing === "loses_worst" || standing === "loses_best") return "risk"
+  return standing === "profitable" ? "profit" : undefined
+}
+
+const LINK = "inline-flex items-center gap-2 rounded-input px-3.5 py-2 text-sm font-medium"
+const PRIMARY = cx(LINK, "text-canvas", styles.primary, styles.focus)
+const SECONDARY = cx(LINK, "border border-line bg-raised text-ink hover:border-line-strong", styles.focus)
+
+// ---------------------------------------------------------------- counts
+
+/** A triangle, a diamond or a disc, so red and green are never told apart by colour alone. */
+const Shape = ({ tone }: { tone?: Tone }) => <i aria-hidden="true" data-tone={tone} className={styles.shape} />
+
+/** How many products it is true of. Pressed, it filters the list; pressed again, it shows every product. */
+function CountButton({ count: { filter, tone, one, many }, products, known, active, onPick }: { count: Count; products: readonly SavedProduct[]; known: boolean; active: boolean; onPick: (filter: StatusFilter) => void }) {
+  const total = filtered(products, filter).length
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-[0.04em] text-ink-2">
-      {source}
-      <Icon.ArrowRight className="h-3 w-3 text-ink-3" />
-      {target}
-    </span>
+    <button type="button" aria-pressed={active} disabled={!known} onClick={() => onPick(filter)} data-tone={tone} data-none={total === 0 || undefined} className={cx(styles.count, styles.focus)}>
+      <Shape tone={tone} />
+      <span className={styles.number}>{known ? <FadeOnChange>{String(total)}</FadeOnChange> : "\u2013"}</span>
+      <span>{total === 1 ? one : many}</span>
+      <Icon.Close className={styles.undo} />
+    </button>
   )
 }
 
-function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "accent" }) {
+const some = (count: number, one: string, many: string) => (count === 0 ? [] : [count === 1 ? `1 product ${one}` : `${count} products ${many}`])
+
+/** What the counts leave out. */
+function gapsIn(summary: Summary<SavedProduct>): string[] {
+  return [
+    ...some(summary.waiting, "is still being calculated.", "are still being calculated."),
+    ...some(summary.invalid, "has inputs to fix.", "have inputs to fix."),
+  ]
+}
+
+// ---------------------------------------------------------------- the picture
+
+/** Lowest to highest margin on one scale for all products, with the marks of Base and Worst case. The row says the same in words and figures. */
+function ProfitBand({ data, scale }: { data: StudioAnalysisResponse; scale: Scale }) {
+  const { from, to, base, cutLeft, cutRight, beyond } = bandOf(data, scale)
+  const zero = placeOf(0, scale)
+  const crosses = from < zero && to > zero
+  const tone: Tone = standingOf(data) === "loses_now" ? "loss" : "risk"
+  const worst = data.scenarios.worst.profitMarginPercent
+  const worstOnTrack = hasWorstCase(data) && worst >= scale.from && worst <= scale.to
   return (
-    <span
-      className={cx(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em]",
-        tone === "accent" ? "border-accent/30 bg-accent-tint text-accent" : "border-line bg-raised text-ink-2",
+    <>
+      {to < zero && (
+        <span className={cx(styles.part, styles.stem)} data-side="loss" data-tone={tone} data-cut={cutLeft ? "left" : undefined} style={{ left: `${to}%`, right: `${100 - zero}%` }} />
       )}
-    >
-      {children}
-    </span>
-  )
-}
-
-function Dot({ className }: { className: string }) {
-  return <span className={cx("h-2 w-2 shrink-0 rounded-full", className)} aria-hidden="true" />
-}
-
-// ---------------------------------------------------------------- header
-
-function Header() {
-  return (
-    <header className="card-highlight relative overflow-hidden rounded-card border border-line bg-surface px-6 py-7 sm:px-8">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_120%_at_100%_0%,rgb(91_141_239/0.14),transparent_60%)]"
-      />
-      <div className="relative flex flex-wrap items-end justify-between gap-5">
-        <div className="flex min-w-0 max-w-2xl flex-col gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-accent">Financial intelligence</span>
-          <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] sm:text-[32px]">MarginX Dashboard</h1>
-          <p className="text-sm leading-6 text-ink-2">
-            What one unit really earns when you sell across borders: costs converted at your exchange rate, Best, Base
-            and Worst cases, and how far the rate can move. Every figure is calculated by the engine.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/studio" className={LINK_SECONDARY}>
-            <Icon.Chart /> Open demo
-          </Link>
-          <NewAnalysisLink />
-        </div>
-      </div>
-    </header>
-  )
-}
-
-// ---------------------------------------------------------------- KPIs
-
-interface KpiProps {
-  label: string
-  icon: ReactNode
-  loading?: boolean
-  value?: ReactNode
-  detail: ReactNode
-  valueClass?: string
-}
-
-function Kpi({ label, icon, loading, value, detail, valueClass }: KpiProps) {
-  return (
-    <Card className="flex min-h-[132px] flex-col gap-3 p-5">
-      <div className="flex items-center justify-between gap-2">
-        <SectionLabel>{label}</SectionLabel>
-        <span className="flex h-7 w-7 items-center justify-center rounded-input bg-raised text-ink-3">{icon}</span>
-      </div>
-      {loading ? (
-        <div className="flex flex-col gap-2" aria-hidden="true">
-          <Skeleton className="h-8 w-28" />
-          <Skeleton className="h-4 w-36" />
-        </div>
-      ) : (
-        <>
-          <div
-            className={cx(
-              "font-mono text-[28px] font-semibold leading-none tabular-nums tracking-[-0.02em]",
-              valueClass ?? "text-ink",
-            )}
-          >
-            {value ?? <span className="text-ink-3">—</span>}
-          </div>
-          <p className="mt-auto text-[12px] leading-4 text-ink-3">{detail}</p>
-        </>
+      {from > zero && (
+        <span className={cx(styles.part, styles.stem)} data-side="profit" data-cut={cutRight && from === 100 ? "right" : undefined} style={{ left: `${zero}%`, right: `${100 - from}%` }} />
       )}
-    </Card>
-  )
-}
-
-function Kpis({
-  hydrated,
-  analyses,
-  results,
-}: {
-  hydrated: boolean
-  analyses: readonly SavedAnalysis[]
-  results: Record<string, EngineResult>
-}) {
-  const saved = analyses.map((analysis) => results[analysis.id] ?? { kind: "loading" as const })
-  const loading = !hydrated || saved.some((result) => result.kind === "loading")
-  const ok = saved.flatMap((result) => (result.kind === "ok" ? [result.data] : []))
-  const unreachable = saved.some((result) => result.kind === "unreachable")
-  const needFix = saved.filter((result) => result.kind === "invalid").length
-  const empty = hydrated && analyses.length === 0
-
-  const why = empty
-    ? "Save an analysis in the Studio to see this"
-    : unreachable && ok.length === 0
-      ? "Engine unreachable"
-      : "No analysis could be calculated"
-
-  // Counts and one plain average of engine-reported margins: the only arithmetic on this page.
-  const margins = ok.map((data) => data.scenarios.base.profitMarginPercent)
-  const average = margins.length > 0 ? margins.reduce((sum, value) => sum + value, 0) / margins.length : null
-  const profitable = ok.filter((data) => data.scenarios.base.status === "PROFITABLE").length
-  const latest = analyses[0] ? results[analyses[0].id] : undefined
-  const latestData = latest?.kind === "ok" ? latest.data : null
-
-  return (
-    <section aria-label="Financial overview" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Kpi
-        label="Saved analyses"
-        icon={<Icon.Bookmark className="h-4 w-4" />}
-        loading={!hydrated}
-        value={analyses.length}
-        detail={
-          empty
-            ? "Saved on this device. Nothing saved yet."
-            : needFix > 0
-              ? `Saved on this device · ${needFix} need attention`
-              : "Saved on this device, recalculated live"
-        }
-      />
-      <Kpi
-        label="Average Base margin"
-        icon={<Icon.Chart className="h-4 w-4" />}
-        loading={loading && !empty}
-        value={average !== null ? formatPercent(average) : undefined}
-        detail={
-          average !== null
-            ? `Simple average across ${margins.length} ${margins.length === 1 ? "analysis" : "analyses"}`
-            : why
-        }
-      />
-      <Kpi
-        label="Profitable analyses"
-        icon={<Icon.Check className="h-4 w-4" />}
-        loading={loading && !empty}
-        value={
-          ok.length > 0 ? (
-            <>
-              {profitable}
-              <span className="ml-1.5 font-sans text-base font-medium tracking-normal text-ink-3">of {ok.length}</span>
-            </>
-          ) : undefined
-        }
-        valueClass={ok.length > 0 && profitable === ok.length ? "text-profit" : undefined}
-        detail={ok.length > 0 ? "Base scenario in profit" : why}
-      />
-      <Kpi
-        label="Latest analysis profit"
-        icon={<Icon.Sparkle className="h-4 w-4" />}
-        loading={loading && !empty}
-        value={latestData ? formatMoney(latestData.scenarios.base.netProfit, latestData.targetCurrency) : undefined}
-        valueClass={latestData ? STATUS_TEXT[latestData.scenarios.base.status] : undefined}
-        detail={
-          latestData && analyses[0]
-            ? `Per unit, Base · ${analyses[0].name}`
-            : latest?.kind === "invalid"
-              ? "Latest analysis needs attention"
-              : why
-        }
-      />
-    </section>
-  )
-}
-
-// ---------------------------------------------------------------- featured analysis
-
-function ResultProblem({ result, href }: { result: EngineResult; href: string }) {
-  if (result.kind === "invalid") {
-    return (
-      <p className="flex items-center gap-2 text-[13px] text-warn">
-        <Icon.Warning className="h-4 w-4" /> The inputs need attention.{" "}
-        <Link href={href} className="underline">
-          Open to fix
-        </Link>
-      </p>
-    )
-  }
-  return (
-    <p className="flex items-center gap-2 text-[13px] text-ink-2">
-      <Icon.Plug className="h-4 w-4 text-ink-3" /> The calculation engine is unreachable, so no figures are shown.
-    </p>
-  )
-}
-
-function FeaturedFigures({ data }: { data: StudioAnalysisResponse }) {
-  const base = data.scenarios.base
-  const fx = base.breakEven.exchangeRate
-  const target = data.targetCurrency
-  const unit = rateUnit(data.exchangeRateQuote, data.sourceCurrency, target)
-  // The cushion is measured the way the rate moves against the seller.
-  const [adverse, recovery] = adverseDirection(data.exchangeRateQuote) === "down" ? ["falls", "rises"] : ["rises", "falls"]
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
-        <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">Net profit per unit · Base</span>
-          <span
-            className={cx(
-              "font-mono text-[40px] font-semibold leading-none tabular-nums tracking-[-0.03em]",
-              STATUS_TEXT[base.status],
-            )}
-          >
-            {formatMoney(base.netProfit, target)}
-          </span>
-        </div>
-        <div className="flex flex-col gap-1 pb-1">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">Profit margin</span>
-          <span className="font-mono text-2xl font-semibold leading-none tabular-nums text-ink">
-            {formatPercent(base.profitMarginPercent)}
-          </span>
-        </div>
-        <div className="pb-1">
-          <StatusPill status={base.status} />
-        </div>
-      </div>
-
-      <dl className="grid grid-cols-3 overflow-hidden rounded-input border border-line">
-        {SCENARIOS.map((key) => {
-          const scenario = data.scenarios[key]
-          return (
-            <div
-              key={key}
-              className="relative flex flex-col gap-1 border-line bg-raised/50 px-3 py-3 [&:not(:first-child)]:border-l"
-            >
-              <span className={cx("absolute inset-x-0 top-0 h-0.5", SCENARIO_META[key].rule)} aria-hidden="true" />
-              <dt className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">{SCENARIO_META[key].name}</dt>
-              <dd className={cx("font-mono text-sm font-semibold tabular-nums", STATUS_TEXT[scenario.status])}>
-                {formatMoney(scenario.netProfit, target)}
-              </dd>
-              <dd className="font-mono text-[12px] tabular-nums text-ink-2">{formatPercent(scenario.profitMarginPercent)}</dd>
-            </div>
-          )
-        })}
-      </dl>
-
-      <p className="text-[13px] leading-5 text-ink-2">
-        {fx.kind === "rate" ? (
-          fx.cushionPercent >= 0 ? (
-            <>
-              Base profit reaches zero if the rate {adverse} to{" "}
-              <span className="font-mono tabular-nums text-ink">
-                {formatRate(fx.rate, 2)} {unit}
-              </span>
-              , a move of <span className="font-mono tabular-nums text-ink">{formatPercent(fx.cushionPercent)}</span>.
-            </>
-          ) : (
-            <>
-              Base breaks even only if the rate {recovery} to{" "}
-              <span className="font-mono tabular-nums text-ink">
-                {formatRate(fx.rate, 2)} {unit}
-              </span>
-              .
-            </>
-          )
-        ) : fx.kind === "unreachable" ? (
-          "Base loses money at every exchange rate: the price does not cover fees and shipping."
-        ) : (
-          `No ${data.sourceCurrency} costs, so the exchange rate does not change Base profit.`
-        )}
-      </p>
-    </div>
-  )
-}
-
-function FeaturedAnalysis({ featured, result }: { featured: Featured | null; result: EngineResult | undefined }) {
-  const data = result?.kind === "ok" ? result.data : null
-  return (
-    <Card className="flex h-full flex-col gap-5">
-      <div className="flex min-w-0 flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <SectionLabel>Featured analysis</SectionLabel>
-          {featured && (
-            <Badge tone={featured.isDemo ? "neutral" : "accent"}>{featured.isDemo ? "Demo" : "Latest saved"}</Badge>
-          )}
-        </div>
-        {featured ? (
-          <h2 className="truncate text-lg font-semibold tracking-[-0.01em]" title={featured.name}>
-            {featured.name}
-          </h2>
-        ) : (
-          <Skeleton className="h-6 w-48" />
-        )}
-        {featured && (
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
-            <Corridor source={featured.form.sourceCurrency} target={featured.form.targetCurrency} />
-            <span>{featured.caption}</span>
-          </div>
-        )}
-      </div>
-
-      <div className="flex-1">
-        {!featured || !result || result.kind === "loading" ? (
-          <div className="flex flex-col gap-4" aria-hidden="true">
-            <Skeleton className="h-10 w-48" />
-            <Skeleton className="h-20" />
-            <Skeleton className="h-4 w-3/4" />
-          </div>
-        ) : data ? (
-          <FeaturedFigures data={data} />
-        ) : (
-          <ResultProblem result={result} href={featured.href} />
-        )}
-      </div>
-
-      {featured && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-          <span className="text-[12px] text-ink-3">
-            {featured.isDemo ? "Save your own analysis to feature it here." : "Recalculated live by the engine."}
-          </span>
-          <Link href={featured.href} className={LINK_PRIMARY}>
-            Open analysis <Icon.ArrowRight />
-          </Link>
-        </div>
+      {from < zero && (
+        <span
+          className={styles.part}
+          data-side="loss"
+          data-tone={tone}
+          data-crosses={crosses || undefined}
+          data-cut={cutLeft ? "left" : undefined}
+          style={{ left: `${from}%`, right: `${100 - Math.min(to, zero)}%` }}
+        />
       )}
-    </Card>
-  )
-}
-
-// ---------------------------------------------------------------- profitability overview
-
-function ProfitabilityOverview({
-  featured,
-  sensitivity,
-  invalid,
-}: {
-  featured: Featured | null
-  sensitivity: { data: StudioSensitivityResponse | null; loading: boolean; failed: boolean }
-  invalid: boolean
-}) {
-  const { data, loading, failed } = sensitivity
-  const fx = data?.baseline.breakEvenExchangeRate
-  return (
-    <Card className="flex h-full flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <SectionLabel>Profitability overview</SectionLabel>
-          <h2 className="text-lg font-semibold tracking-[-0.01em]">Profit across exchange rates</h2>
-          <p className="text-[13px] text-ink-2">
-            {featured ? `${featured.name}, Base scenario. ` : ""}Every point is a separate engine calculation.
-          </p>
-        </div>
-        {fx?.kind === "rate" && data && (
-          <span className="rounded-full border border-line bg-raised px-2.5 py-1 font-mono text-[11px] tabular-nums text-ink-2">
-            Break-even {formatRate(fx.rate, 2)} {rateUnit(data.exchangeRateQuote, data.sourceCurrency, data.targetCurrency)}
-          </span>
-        )}
-      </div>
-
-      {invalid ? (
-        <p className="flex flex-1 items-center gap-2 text-[13px] text-ink-2">
-          <Icon.Warning className="h-4 w-4 text-warn" /> This analysis has inputs that need attention, so there is no
-          curve.
-        </p>
-      ) : failed && !data ? (
-        <p className="flex flex-1 items-center gap-2 text-[13px] text-ink-2">
-          <Icon.Alert className="h-4 w-4 text-warn" /> The curve could not be calculated right now. Check the engine
-          status below.
-        </p>
-      ) : !data ? (
-        <Skeleton className="h-[220px] rounded-input" />
-      ) : (
-        <div className={cx("transition-opacity duration-200", loading && "opacity-60")}>
-          <FxCurveChart data={data} height={220} compact />
-        </div>
+      {to > zero && (
+        <span
+          className={styles.part}
+          data-side="profit"
+          data-crosses={crosses || undefined}
+          data-cut={cutRight ? "right" : undefined}
+          style={{ left: `${Math.max(from, zero)}%`, right: `${100 - to}%` }}
+        />
       )}
-    </Card>
+      {worstOnTrack && <span className={cx(styles.mark, styles.worst)} style={{ left: `${placeOf(worst, scale)}%` }} />}
+      <span className={cx(styles.mark, styles.base)} data-beyond={beyond ?? undefined} style={{ left: `${base}%` }} />
+    </>
   )
 }
 
-// ---------------------------------------------------------------- quick access
+const baseMargin = ({ base }: StudioAnalysisResponse["scenarios"]) => sidedText(formatPercent(base.profitMarginPercent), base.status)
 
-function Shortcut({
-  href,
-  icon,
-  title,
-  description,
-  children,
-}: {
-  href: string
-  icon: ReactNode
-  title: string
-  description: string
-  children: ReactNode
-}) {
+/** A product's bar with its name at the losing end, or at the winning end when it has no loss. */
+function Lane({ product, scale, dimmed }: { product: SavedProduct; scale: Scale; dimmed: boolean }) {
+  if (product.result.kind !== "ok") return null
+  const { data } = product.result
+  const { from, to } = bandOf(data, scale)
+  const losing = from < 50
   return (
-    <Link
-      href={href}
-      className="card-highlight group relative flex flex-col gap-4 overflow-hidden rounded-card border border-line bg-surface p-5 transition-colors duration-150 hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-    >
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent/60 to-transparent opacity-0 transition-opacity duration-150 group-hover:opacity-100"
-      />
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-input border border-accent/20 bg-accent-tint text-accent">
-            {icon}
-          </span>
-          <span className="text-sm font-semibold">{title}</span>
-          <Icon.ArrowRight className="ml-auto shrink-0 text-ink-3 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink-2" />
-        </div>
-        <span className="text-[13px] leading-5 text-ink-2">{description}</span>
-      </div>
-      <div className="mt-auto rounded-input border border-line bg-raised/60 px-3 py-2.5 text-[12px] text-ink-2">
-        {children}
-      </div>
+    <Link href={hrefOf(product)} tabIndex={-1} className={styles.lane} data-dimmed={dimmed || undefined}>
+      <span className={styles.plot}>
+        <ProfitBand data={data} scale={scale} />
+        <span className={styles.name} data-side={losing ? "loss" : "profit"} style={{ "--room": `${losing ? from : 100 - to}%` } as CSSProperties}>
+          <span className="truncate">{product.analysis.name}</span>
+          <span className={cx("flex-none text-ink-2 tabular-nums", styles.margin)}>{baseMargin(data.scenarios)}</span>
+        </span>
+      </span>
     </Link>
   )
 }
 
-function analystSummary(status: AnalystStatus): { dot: string; text: string } {
-  if (status.kind === "loading") return { dot: "bg-ink-3", text: "Checking…" }
-  if (status.kind === "error") return { dot: "bg-ink-3", text: "Status unavailable" }
-  if (!status.available) return { dot: "bg-ink-3", text: "Not configured" }
-  const provider = status.provider ?? "Available"
-  return { dot: "bg-profit", text: status.fallback ? `${provider}, ${status.fallback} as fallback` : provider }
-}
-
-function QuickAccess({
-  featured,
-  result,
-  sensitivity,
-  analyst,
-}: {
-  featured: Featured | null
-  result: EngineResult | undefined
-  sensitivity: StudioSensitivityResponse | null
-  analyst: AnalystStatus
-}) {
-  const studioHref = featured?.href ?? "/studio"
-  const data = result?.kind === "ok" ? result.data : null
-  const top = sensitivity?.drivers[0]
-  const ai = analystSummary(analyst)
+/** Each product's Base margin, stacked where they are close. */
+function Dots({ products, scale, dimmed, className }: { products: readonly SavedProduct[]; scale: Scale; dimmed: (product: SavedProduct) => boolean; className?: string }) {
+  const answered = products.flatMap((product) => (product.result.kind === "ok" ? [{ product, scenarios: product.result.data.scenarios }] : []))
+  if (answered.length === 0) return null
+  const places = answered.map(({ scenarios }) => placeOf(scenarios.base.profitMarginPercent, scale))
+  const levels = levelsOf(places, DOTS_APART)
   return (
-    <section aria-labelledby="quick-access" className="flex flex-col gap-3">
-      <SectionLabel>
-        <span id="quick-access">Quick access</span>
-      </SectionLabel>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <Shortcut
-          href={studioHref}
-          icon={<Icon.Tune className="h-5 w-5" />}
-          title="Scenario Studio"
-          description="Best, Base and Worst cases, cost breakdown, break-even price and exchange rate."
-        >
-          {data ? (
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {SCENARIOS.map((key) => (
-                <span key={key} className="inline-flex items-center gap-1.5">
-                  <span className={cx("h-1.5 w-3 rounded-full", SCENARIO_META[key].rule)} aria-hidden="true" />
-                  {SCENARIO_META[key].name}
-                  <span className={cx("font-mono tabular-nums", STATUS_TEXT[data.scenarios[key].status])}>
-                    {formatPercent(data.scenarios[key].profitMarginPercent)}
-                  </span>
-                </span>
-              ))}
+    <span className={cx(styles.dots, className)} style={{ "--levels": Math.max(...levels) + 1 } as CSSProperties}>
+      <span className={styles.plot}>
+        {answered.map(({ product, scenarios }, index) => (
+          <Link
+            key={product.key}
+            href={hrefOf(product)}
+            tabIndex={-1}
+            className={styles.dot}
+            data-dimmed={dimmed(product) || undefined}
+            style={{ left: `${places[index]}%`, "--level": levels[index] } as CSSProperties}
+          >
+            <Shape tone={toneOf(product)} />
+            <span className={styles.tip} data-side={places[index] < 50 ? "loss" : "profit"}>
+              {product.analysis.name} <span className="text-ink-2 tabular-nums">{baseMargin(scenarios)}</span>
             </span>
-          ) : (
-            "Scenario margins appear here once the engine answers."
-          )}
-        </Shortcut>
-        <Shortcut
-          href={`${studioHref}#sensitivity`}
-          icon={<Icon.Chart className="h-5 w-5" />}
-          title="What moves your profit"
-          description="Which assumption matters most, and profit across exchange rates."
-        >
-          {top && sensitivity && top.swing > 0 ? (
-            <span>
-              Top driver: <span className="font-semibold text-ink">{top.label}</span>, a swing of{" "}
-              <span className="font-mono tabular-nums text-ink">{formatMoney(top.swing, sensitivity.targetCurrency)}</span>{" "}
-              for ±{sensitivity.stepPercent}%
-            </span>
-          ) : (
-            "The top profit driver appears here once the engine answers."
-          )}
-        </Shortcut>
-        <Shortcut
-          href={`${studioHref}#analyst`}
-          icon={<Icon.Sparkle className="h-5 w-5" />}
-          title="AI Analyst"
-          description="A plain-language explanation. The AI writes the words; every number comes from the engine."
-        >
-          <span className="flex items-center gap-2">
-            <Dot className={ai.dot} />
-            {ai.text}
-          </span>
-        </Shortcut>
-      </div>
-    </section>
+          </Link>
+        ))}
+      </span>
+    </span>
   )
 }
 
-// ---------------------------------------------------------------- recent analyses
-
-function RecentRow({ analysis, result }: { analysis: SavedAnalysis; result: EngineResult | undefined }) {
-  const data = result?.kind === "ok" ? result.data : null
+/** All products on one scale. The list below says the same in words and figures, so it is hidden from screen readers. */
+function Picture({ products, scale, filter, lanes }: { products: readonly SavedProduct[]; scale: Scale; filter: StatusFilter | null; lanes: number }) {
+  const { named, dots } = pictured(products)
+  const kept = filter && new Set(filtered(products, filter))
+  const dimmed = (product: SavedProduct) => kept !== null && !kept.has(product)
   return (
-    <li>
-      <Link
-        href={`/studio?analysis=${encodeURIComponent(analysis.id)}`}
-        className="group flex items-center gap-4 rounded-input px-3 py-3 transition-colors duration-150 hover:bg-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium">{analysis.name}</span>
-          <span className="flex items-center gap-2 text-[12px] text-ink-3">
-            <span className="font-mono">
-              {analysis.form.sourceCurrency}→{analysis.form.targetCurrency}
-            </span>
-            · {savedCaption(analysis.savedAt)}
+    <div aria-hidden="true" className={styles.picture} style={{ "--lanes": lanes } as CSSProperties}>
+      <span className={styles.sides}>
+        <span>Loss</span>
+        <span>Profit</span>
+      </span>
+      <span className={styles.lanes}>
+        {named.map((product) => (
+          <Lane key={product.key} product={product} scale={scale} dimmed={dimmed(product)} />
+        ))}
+        <Dots products={dots} scale={scale} dimmed={dimmed} />
+      </span>
+      <Dots products={products} scale={scale} dimmed={dimmed} className={styles.strip} />
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- products
+
+/** The names of the two cases, with the marks they have on the bands. */
+function CaseName({ of }: { of: "base" | "worst" }) {
+  return (
+    <>
+      <i aria-hidden="true" className={cx(styles.key, of === "base" ? styles.base : styles.worst)} />
+      {of === "base" ? "Base" : "Worst case"}
+    </>
+  )
+}
+
+/** One case: what is left per unit, and the margin under it. */
+function Case({ of, scenario, currency, tone }: { of: "base" | "worst"; scenario: ScenarioResult | null; currency: string; tone?: string }) {
+  return (
+    <span className={styles.case}>
+      <span className={styles.caseName}>
+        <CaseName of={of} />{" "}
+      </span>
+      {scenario ? (
+        <>
+          <span className={cx("max-w-full text-[17px] font-semibold leading-6 tracking-[-0.01em] tabular-nums", tone ?? "text-ink")}>
+            <Profit scenario={scenario} currency={currency} />
           </span>
-        </div>
-        {!result || result.kind === "loading" ? (
-          <Skeleton className="h-5 w-20" />
-        ) : data ? (
-          <div className="flex items-center gap-3">
-            <span className={cx("font-mono text-sm font-semibold tabular-nums", STATUS_TEXT[data.scenarios.base.status])}>
-              {formatMoney(data.scenarios.base.netProfit, data.targetCurrency)}
+          <span className={cx("text-[13px] leading-[18px] tabular-nums", tone ?? "text-ink-2")}>
+            <span className="sr-only"> margin </span>
+            <FadeOnChange>{sidedText(formatPercent(scenario.profitMarginPercent), scenario.status)}</FadeOnChange>
+          </span>
+        </>
+      ) : (
+        <span className="text-[13px] leading-6 text-ink-2">Same as Base</span>
+      )}
+    </span>
+  )
+}
+
+/** Very large amounts are set smaller, and may break only after a comma: never at the minus sign. */
+function Profit({ scenario, currency }: { scenario: ScenarioResult; currency: string }) {
+  const text = sidedText(formatMoney(scenario.netProfit, currency), scenario.status)
+  const breaks = text.length > 14
+  return (
+    <span className={cx(text.length > 12 ? "text-xs" : text.length > 10 && "text-[14px]", !breaks && "whitespace-nowrap")}>
+      <FadeOnChange>{breaks ? text.replace("-", "-\u2060").replaceAll(",", ",\u200B") : text}</FadeOnChange>
+    </span>
+  )
+}
+
+function ProductRow({ product, scale, today }: { product: SavedProduct; scale: Scale; today: string }) {
+  const { analysis, result } = product
+  const data = result.kind === "ok" ? result.data : null
+  const standing = data && standingOf(data)
+  const oddity = data && oddityOf(data)
+  const verdict = data
+    ? verdictOf(data)
+    : { loading: "Calculating", invalid: "Inputs need fixing", unreachable: "No answer from the engine yet", ok: "" }[result.kind]
+  const tone = result.kind === "invalid" || (oddity && standing !== "loses_now") ? "risk" : toneOf(product)
+  const StatusIcon = tone === "loss" ? Icon.ArrowDown : tone === "risk" ? Icon.Warning : tone === "profit" ? Icon.Check : Icon.Minus
+
+  const breakEven = data && breakEvenText(data)
+  const alarming = (tone === "loss" || tone === "risk") && standing !== "profitable" && standing !== "breaks_even"
+
+  return (
+    <li className="border-t border-line">
+      <Link href={hrefOf(product)} className={cx(styles.row, styles.focus)}>
+        <span data-tone={tone} className={styles.product}>
+          <span className={styles.status}>
+            <StatusIcon />
+          </span>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="line-clamp-2 break-words text-[17px] font-semibold leading-[22px] tracking-[-0.01em] text-ink">{analysis.name}</span>
+            <span className="text-pretty text-[13px] leading-[18px] text-ink">
+              <span className={alarming ? styles.figure : "text-ink-2"}>
+                {verdict}
+                {breakEven && "."}
+              </span>
+              {breakEven && ` ${breakEven}`}
             </span>
-            <span className="hidden sm:inline-flex">
-              <StatusPill status={data.scenarios.base.status} />
+            {oddity && <span className="text-[13px] leading-[18px] text-warn">{oddity}</span>}
+            <span className="text-xs leading-4 text-ink-2">
+              {analysis.form.sourceCurrency} to {analysis.form.targetCurrency}. {rateDateText(analysis.form.rateOrigin, today)}
             </span>
-          </div>
-        ) : (
-          <span className="text-[12px] text-ink-3">
-            {result.kind === "invalid" ? "Needs attention" : "Engine unreachable"}
+          </span>
+        </span>
+        {data && (
+          <span aria-hidden="true" className={styles.track}>
+            <span className={styles.zero} />
+            <ProfitBand data={data} scale={scale} />
           </span>
         )}
-        <Icon.ArrowRight className="shrink-0 text-ink-3 group-hover:text-ink-2" />
+        {data ? (
+          <span className={styles.cases}>
+            <Case of="base" scenario={data.scenarios.base} currency={data.targetCurrency} tone={standing === "loses_now" ? "text-loss" : undefined} />
+            <Case
+              of="worst"
+              scenario={hasWorstCase(data) ? data.scenarios.worst : null}
+              currency={data.targetCurrency}
+              tone={data.scenarios.worst.status !== "LOSS" ? undefined : standing === "loses_now" ? "text-loss" : "text-warn"}
+            />
+            {data.scenarios.best.changedFields.length > 0 && (
+              // The picture is the only other place that shows it.
+              <span className="sr-only">
+                Best case {sidedText(formatMoney(data.scenarios.best.netProfit, data.targetCurrency), data.scenarios.best.status)}
+              </span>
+            )}
+          </span>
+        ) : (
+          result.kind === "loading" && (
+            <span className={styles.cases}>
+              <span className={cx("h-6 w-20 self-center justify-self-end", styles.waiting)} />
+            </span>
+          )
+        )}
       </Link>
     </li>
   )
 }
 
-function RecentAnalyses({
-  hydrated,
-  analyses,
-  results,
-}: {
-  hydrated: boolean
-  analyses: readonly SavedAnalysis[]
-  results: Record<string, EngineResult>
-}) {
+// ---------------------------------------------------------------- engine
+
+/** Only when it explains why figures are missing. */
+function EngineMessage({ summary, retry }: { summary: Summary<SavedProduct>; retry: () => void }) {
+  const { status, recheck } = useEngineStatus()
+  const starting = status === "waking" && summary.waiting > 0
+  const { unanswered } = summary
+  const down = unanswered > 0
+  const checking = status === "checking"
   return (
-    <Card className="flex flex-col gap-3 p-5">
-      <div className="flex items-center justify-between px-1">
-        <SectionLabel>Recent analyses</SectionLabel>
-        <Link href="/analyses" className="text-[13px] font-medium text-accent hover:underline">
-          View all
-        </Link>
-      </div>
-      {!hydrated ? (
-        <div className="flex flex-col gap-2" aria-hidden="true">
-          <Skeleton className="h-12" />
-          <Skeleton className="h-12" />
+    <div role="status">
+      {(starting || down) && (
+        <div className={cx("mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm text-ink sm:px-6", styles.sheet)}>
+          <span className="flex items-center gap-2.5">
+            <Icon.Plug className="text-warn" />
+            {down
+              ? summary.calculated === 0
+                ? "The calculation engine cannot be reached. Trying again automatically."
+                : `${unanswered} ${unanswered === 1 ? "product" : "products"} could not be calculated yet. Trying again automatically.`
+              : "The calculation engine is starting. This can take up to a minute."}
+          </span>
+          {down && (
+            <Button
+              className={styles.focus}
+              onClick={() => {
+                recheck()
+                retry()
+              }}
+            >
+              {checking ? "Checking" : "Check again"}
+            </Button>
+          )}
         </div>
-      ) : analyses.length === 0 ? (
-        <div className="flex flex-col items-start gap-3 rounded-input border border-dashed border-line px-4 py-5">
-          <p className="text-[13px] leading-5 text-ink-2">
-            Nothing saved yet. Analyses you save in the Studio appear here and in the overview above, recalculated live
-            by the engine.
-          </p>
-          <NewAnalysisLink primary={false} />
-        </div>
-      ) : (
-        <>
-          <ul className="-mx-1 flex flex-col divide-y divide-line">
-            {analyses.slice(0, RECENT_LIMIT).map((analysis) => (
-              <RecentRow key={analysis.id} analysis={analysis} result={results[analysis.id]} />
-            ))}
-          </ul>
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line px-1 pt-4">
-            <span className="text-[12px] text-ink-3">
-              {analyses.length > RECENT_LIMIT
-                ? `Showing the latest ${RECENT_LIMIT} of ${analyses.length}. Saved on this device.`
-                : "Saved on this device. Opening one recalculates it with the engine."}
-            </span>
-            <NewAnalysisLink primary={false} />
-          </div>
-        </>
       )}
-    </Card>
-  )
-}
-
-// ---------------------------------------------------------------- system status
-
-function StatusRow({ title, dot, state, children }: { title: string; dot: string; state: string; children?: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-[13px] font-medium text-ink">{title}</span>
-        <span className="flex items-center gap-2 whitespace-nowrap text-[12px] text-ink-2">
-          <Dot className={dot} />
-          {state}
-        </span>
-      </div>
-      {children && <div className="text-[12px] leading-4 text-ink-3">{children}</div>}
     </div>
   )
 }
 
-function SystemStatus({ analyst }: { analyst: AnalystStatus }) {
-  const { status, recheck } = useEngineStatus()
-  const ai = analystSummary(analyst)
-  const aiAvailable = analyst.kind === "ok" && analyst.available
+// ---------------------------------------------------------------- picture and list
+
+function Products({ analyses }: { analyses: readonly SavedAnalysis[] }) {
+  const items = useMemo(() => analyses.map(({ id, form }) => ({ key: id, form })), [analyses])
+  const { results, retry } = useLiveResults(items)
+  const title = useRef<HTMLHeadingElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const [filter, setFilter] = useState<StatusFilter | null>(null)
+  const [all, setAll] = useState(false)
+  // Bands are drawn once: not again when a filter brings a row back.
+  const [drawn, setDrawn] = useState(false)
+  const today = localToday()
+
+  const products = byAttention(analyses.map((analysis) => ({ key: analysis.id, analysis, result: results[analysis.id] })))
+  const summary = summarise(products)
+  // From all products, so a filter never moves anything in the picture.
+  const scale = evenScale(scaleOf(products))
+  const arrows = products.some(({ result }) => result.kind === "ok" && bandOf(result.data, scale).beyond)
+  const open = summary.waiting + summary.unanswered
+  const ready = open === 0
+  useEffect(() => {
+    if (!ready) return
+    const timer = window.setTimeout(() => setDrawn(true), DRAWN_MS)
+    return () => window.clearTimeout(timer)
+  }, [ready])
+
+  const pick = (next: StatusFilter) => {
+    setFilter(filter === next ? null : next)
+    setAll(false)
+    setDrawn(true)
+  }
+  const chosen = COUNTS.find((count) => count.filter === filter)
+  const shown = filter ? filtered(products, filter) : products
+  const rows = all || shown.length <= MOST_ROWS ? shown : shown.slice(0, FIRST_ROWS)
+  const soFar = open > 0 && summary.calculated > 0
+  const gaps = gapsIn(summary)
+  const known = summary.calculated > 0
+
   return (
-    <Card className="flex flex-col gap-4 p-5">
-      <div className="flex items-center justify-between">
-        <SectionLabel>System status</SectionLabel>
-        {status === "offline" && (
-          <button
-            type="button"
-            onClick={recheck}
-            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Icon.Refresh className="h-3.5 w-3.5" /> Check again
-          </button>
+    <div className={styles.fit}>
+      <EngineMessage summary={summary} retry={retry} />
+      <section aria-labelledby="products-title" data-draw={drawn ? undefined : ""} className={cx(styles.sheet, styles.appear)}>
+        <div role="group" aria-label="Filter products" className={styles.counts}>
+          {COUNTS.map((count) => (
+            <CountButton key={count.filter} count={count} products={products} known={known} active={filter === count.filter} onPick={pick} />
+          ))}
+        </div>
+
+        <div className={styles.lined}>
+          {(known || summary.waiting > 0) && <Picture products={products} scale={scale} filter={filter} lanes={Math.min(ready ? summary.calculated : products.length, FIRST_ROWS)} />}
+
+          <div className={styles.names}>
+            <div className="flex min-w-0 items-center justify-between gap-3">
+              <h2 id="products-title" ref={title} tabIndex={-1} className="text-base font-semibold leading-6 tracking-[-0.01em] outline-none">
+                {chosen ? chosen.heading : "Your products"}
+              </h2>
+              {filter && (
+                <Button
+                  className={cx("flex-none", styles.focus)}
+                  onClick={() => {
+                    pick(filter)
+                    title.current?.focus() // this button goes away
+                  }}
+                >
+                  Clear filter
+                </Button>
+              )}
+            </div>
+            <p role="status" className="sr-only">
+              {filter && `Showing ${shown.length} of ${products.length} products.`}
+            </p>
+            <div aria-hidden="true" className={styles.caseNames}>
+              {(["base", "worst"] as const).map((of) => (
+                <span key={of}>
+                  <CaseName of={of} />
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <ul ref={list} key={filter ?? "all"} className={styles.appear}>
+            {rows.map((product) => (
+              <ProductRow key={product.key} product={product} scale={scale} today={today} />
+            ))}
+          </ul>
+          {chosen && shown.length === 0 && (
+            <div className={cx("border-t border-line", styles.row, styles.appear)}>
+              <p className={cx("text-[15px] leading-[22px] text-ink", styles.product)}>
+                <span className={styles.status}>{chosen.tone === "profit" ? <Icon.Minus /> : <Icon.Check />}</span>
+                <span>
+                  {/* Those with inputs to fix are not spoken for. */}
+                  {summary.invalid > 0 ? "None of the calculated products" : "No product"} {chosen.none}
+                  {soFar && ", so far"}.
+                </span>
+              </p>
+            </div>
+          )}
+        </div>
+
+        {shown.length > rows.length && (
+          <div className="border-t border-line p-3 text-center">
+            <Button
+              variant="ghost"
+              className={styles.focus}
+              onClick={() => {
+                flushSync(() => {
+                  setAll(true)
+                  setDrawn(true)
+                })
+                // This button goes away: carry on at the first product it brought.
+                list.current?.children[FIRST_ROWS]?.querySelector("a")?.focus()
+              }}
+            >
+              Show all {shown.length}
+            </Button>
+          </div>
         )}
+        <p className="border-t border-line px-4 py-3 text-xs leading-[18px] text-ink-2 sm:px-6">
+          {["Profit per unit and margin, as a quick estimate.", ...(arrows ? ["An arrow means Base is beyond the scale."] : []), ...gaps].join(" ")}
+        </p>
+      </section>
+    </div>
+  )
+}
+
+function Empty() {
+  return (
+    <section className={cx(styles.sheet, styles.appear, "flex flex-col items-start gap-6 px-6 py-12 sm:px-10 sm:py-16")}>
+      <h2 className="max-w-[24ch] text-2xl font-semibold leading-8 tracking-[-0.02em]">
+        See which products lose money before you sell them.
+      </h2>
+      <div className="flex flex-wrap gap-3">
+        <Link href="/studio?new=1" className={PRIMARY}>
+          Start with your product
+        </Link>
+        <Link href="/studio" className={SECONDARY}>
+          Try the demo
+        </Link>
       </div>
-      <div className="flex flex-col divide-y divide-line">
-        <StatusRow title="Calculation engine" dot={ENGINE_STATUS_DOT[status]} state={ENGINE_STATUS_TEXT[status]}>
-          {status === "waking"
-            ? "The engine host is starting up; the first answer can take up to a minute."
-            : "The live engine: unit economics, currency conversion, scenarios, break-even and sensitivity."}
-        </StatusRow>
-        <StatusRow title="AI Analyst" dot={ai.dot} state={aiAvailable ? "Available" : ai.text}>
-          {analyst.kind === "ok" && aiAvailable ? `${ai.text}${analyst.model ? ` · ${analyst.model}` : ""}` : undefined}
-        </StatusRow>
-        <StatusRow title="Decimal engine" dot="bg-warn" state="In development">
-          Modular, Decimal-precision engine. Not used for any result yet.
-        </StatusRow>
-      </div>
-    </Card>
+    </section>
   )
 }
 
@@ -727,45 +555,38 @@ function SystemStatus({ analyst }: { analyst: AnalystStatus }) {
 export default function Dashboard() {
   const hydrated = useHydrated()
   const analyses = useSavedAnalyses()
-  const analyst = useAnalystStatus()
-
-  const featured = hydrated ? featuredFrom(analyses) : null
-  const inputs = !hydrated
-    ? []
-    : analyses.length > 0
-      ? analyses.map((analysis) => ({ key: analysis.id, form: analysis.form }))
-      : [{ key: "demo", form: DEMO_FORM }]
-  const results = useEngineResults(inputs)
-  const featuredResult = featured ? results[featured.key] : undefined
-
-  const built = featured ? buildRequest(featured.form) : null
-  const request = built?.kind === "ok" ? built.request : null
-  const sensitivity = useSensitivity(request, "base")
+  const empty = hydrated && analyses.length === 0
 
   return (
-    <main className="mx-auto flex w-full max-w-screen-xl flex-col gap-6 p-4 sm:p-8">
-      <Header />
-      <Kpis hydrated={hydrated} analyses={analyses} results={results} />
+    <div className={styles.page}>
+      <main className="mx-auto flex w-full max-w-screen-xl flex-col gap-5 p-4 sm:p-8">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[28px] font-semibold leading-9 tracking-[-0.03em]">Dashboard</h1>
+          <div className="flex flex-wrap gap-2">
+            {COST_MODEL_ENABLED && (
+              <Link href="/bulk" className={SECONDARY}>
+                <Icon.Rows /> Bulk check
+              </Link>
+            )}
+            {/* On the empty page "Start with your product" is the main button. */}
+            <Link href="/studio?new=1" className={empty ? SECONDARY : PRIMARY}>
+              <Icon.Plus /> New analysis
+            </Link>
+          </div>
+        </header>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="lg:col-span-5">
-          <FeaturedAnalysis featured={featured} result={featuredResult} />
-        </div>
-        <div className="min-w-0 lg:col-span-7">
-          <ProfitabilityOverview featured={featured} sensitivity={sensitivity} invalid={built?.kind === "invalid"} />
-        </div>
-      </div>
+        {!hydrated ? (
+          <div aria-hidden="true" className={styles.fit}>
+            <div className={cx("h-[30rem]", styles.sheet)} />
+          </div>
+        ) : empty ? (
+          <Empty />
+        ) : (
+          <Products analyses={analyses} />
+        )}
 
-      <QuickAccess featured={featured} result={featuredResult} sensitivity={sensitivity.data} analyst={analyst} />
-
-      {LEGENDS_ENABLED && <LegendsDashboardPanel />}
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2 [&>section]:h-full">
-          <RecentAnalyses hydrated={hydrated} analyses={analyses} results={results} />
-        </div>
-        <SystemStatus analyst={analyst} />
-      </div>
-    </main>
+        {LEGENDS_ENABLED && <LegendsDashboardPanel />}
+      </main>
+    </div>
   )
 }

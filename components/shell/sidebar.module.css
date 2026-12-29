@@ -1,0 +1,423 @@
+/* The app sidebar: the light that travels to the active page, the items and the tooltip. */
+
+/* ---------------------------------------------------------------- folding */
+
+/*
+ * Everything that changes when the sidebar folds shares one timing. It is
+ * switched on by the first click on the button, so a remembered state is in
+ * place at once after a page load.
+ */
+.sidebar {
+  --fold: 240ms cubic-bezier(0.3, 0, 0.1, 1);
+}
+
+.sidebar[data-animate] {
+  transition: width var(--fold);
+}
+
+.sidebar[data-animate] .shift {
+  transition: translate var(--fold);
+}
+
+.sidebar[data-animate] .fades {
+  transition:
+    opacity 160ms ease-out 60ms,
+    visibility 0s,
+    color 150ms ease-out;
+}
+
+.sidebar[data-animate] .fades[data-hidden] {
+  transition:
+    opacity 110ms ease-out,
+    visibility 0s 110ms;
+}
+
+.fades[data-hidden] {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* ---------------------------------------------------------------- the light */
+
+/*
+ * A window onto a sheet of lit glass. Its top and bottom edges are two nested
+ * clips, each moved with a transform at its own speed: the edge in front
+ * arrives first and the other one follows, so the light stretches and settles.
+ * Only transforms and opacity move, so it stays smooth while a page renders.
+ *
+ * --top is where the light is going, --from where it starts when it appears.
+ */
+.light {
+  --height: 44px;
+  --front: 220ms cubic-bezier(0.2, 0.6, 0.3, 1);
+  --back: 350ms cubic-bezier(0.42, 0, 0.2, 1);
+  position: absolute;
+  inset: -20px -12px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.light[data-dir="down"] {
+  --top-edge: var(--back);
+  --bottom-edge: var(--front);
+}
+
+.light[data-dir="up"] {
+  --top-edge: var(--front);
+  --bottom-edge: var(--back);
+}
+
+.field {
+  position: absolute;
+  inset: 20px 12px;
+}
+
+.pane,
+.beam {
+  --inset: 0px;
+  --radius: 10px;
+  position: absolute;
+  inset: 0;
+}
+
+/* The slim bar on the glass's left edge. */
+.beam {
+  --inset: 11px;
+  --radius: 2px;
+  width: 2px;
+}
+
+.topEdge,
+.steady,
+.bottomEdge {
+  position: absolute;
+  inset: 0;
+}
+
+.topEdge {
+  overflow: hidden;
+  border-radius: var(--radius) var(--radius) 0 0;
+  transform: translateY(calc(var(--top) + var(--inset)));
+  transition: transform var(--top-edge);
+}
+
+/* Undoes the top edge's movement, so the bottom edge has a still parent. */
+.steady {
+  transform: translateY(calc(-1 * (var(--top) + var(--inset))));
+  transition: transform var(--top-edge);
+}
+
+.bottomEdge {
+  overflow: hidden;
+  border-radius: 0 0 var(--radius) var(--radius);
+  transform: translateY(calc(var(--top) + var(--height) - var(--inset) - 100%));
+  transition: transform var(--bottom-edge);
+}
+
+.halo {
+  position: absolute;
+  top: -38px;
+  left: -58px;
+  width: 160px;
+  height: 120px;
+  transform: translateY(var(--top));
+  transition: transform 350ms cubic-bezier(0.4, 0.2, 0.2, 1);
+}
+
+@starting-style {
+  .topEdge {
+    transform: translateY(calc(var(--from) + var(--inset)));
+  }
+
+  .steady {
+    transform: translateY(calc(-1 * (var(--from) + var(--inset))));
+  }
+
+  .bottomEdge {
+    transform: translateY(calc(var(--from) + var(--height) - var(--inset) - 100%));
+  }
+
+  .halo {
+    transform: translateY(var(--from));
+  }
+}
+
+/* Blue everywhere; gold only at Market Legends. The two crossfade. */
+.blue,
+.gold {
+  position: absolute;
+  inset: 0;
+  transition: opacity 300ms ease-out;
+}
+
+.gold,
+.light[data-tone="gold"] .blue {
+  opacity: 0;
+}
+
+.light[data-tone="gold"] .gold {
+  opacity: 1;
+}
+
+/* Back from Market Legends: it is still gold when it sets off. */
+@starting-style {
+  .light[data-from="gold"] .gold {
+    opacity: 1;
+  }
+
+  .light[data-from="gold"] .blue {
+    opacity: 0;
+  }
+}
+
+.bottomEdge .blue,
+.bottomEdge .gold {
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size:
+    100% 44px,
+    100% 100%,
+    100% 100%;
+}
+
+.pane .blue {
+  background-image:
+    radial-gradient(90% 90% at 22px 100%, rgb(91 141 239 / 0.3), transparent),
+    linear-gradient(90deg, rgb(91 141 239 / 0.2), rgb(91 141 239 / 0.05) 60%, rgb(91 141 239 / 0.03)),
+    linear-gradient(rgb(20 27 44 / 0.9), rgb(20 27 44 / 0.9));
+}
+
+.pane .gold {
+  background-image:
+    radial-gradient(90% 90% at 22px 100%, rgb(233 200 119 / 0.24), transparent),
+    linear-gradient(90deg, rgb(233 200 119 / 0.16), rgb(233 200 119 / 0.05) 60%, rgb(233 200 119 / 0.03)),
+    linear-gradient(rgb(30 26 20 / 0.9), rgb(30 26 20 / 0.9));
+}
+
+.beam .blue {
+  background: #8fb4ff;
+}
+
+.beam .gold {
+  background: #f3d98b;
+}
+
+/* The fine light along the top edge travels with it. */
+.rim {
+  position: absolute;
+  inset: 0 6px auto;
+  height: 1px;
+}
+
+.rim .blue {
+  background: linear-gradient(90deg, rgb(178 204 255 / 0.25), rgb(190 212 255 / 0.65) 18%, rgb(178 204 255 / 0.12));
+}
+
+.rim .gold {
+  background: linear-gradient(90deg, rgb(243 217 139 / 0.25), rgb(250 232 180 / 0.65) 18%, rgb(243 217 139 / 0.12));
+}
+
+.halo .blue {
+  background: radial-gradient(closest-side, rgb(91 141 239 / 0.2), transparent);
+}
+
+.halo .gold {
+  background: radial-gradient(closest-side, rgb(233 200 119 / 0.17), transparent);
+}
+
+/* ---------------------------------------------------------------- items */
+
+.item:focus-visible,
+.toggle:focus-visible {
+  outline: 2px solid #a9c4f8;
+  outline-offset: 1px;
+}
+
+/* As wide as the open sidebar at all times: folding never moves or wraps what is inside. */
+.body {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 215px;
+  height: 44px;
+  padding-left: 6px;
+  pointer-events: none;
+  transform-origin: 22px 50%;
+  transition: scale 180ms ease-out;
+}
+
+.sidebar[data-collapsed] .body {
+  padding-left: 5.5px;
+}
+
+.tile {
+  transition:
+    translate 200ms cubic-bezier(0.2, 0.6, 0.3, 1),
+    scale 200ms cubic-bezier(0.2, 0.6, 0.3, 1),
+    color 200ms ease-out,
+    border-color 200ms ease-out;
+}
+
+/* The lit look of a tile, faded in as the light arrives. */
+.lit {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.item[data-lit] .lit {
+  opacity: 1;
+}
+
+/* Back from Market Legends: not lit before the light gets there. */
+@starting-style {
+  .sidebar[data-returning] .item[data-lit] .lit {
+    opacity: 0;
+  }
+}
+
+/* The faint light under the pointer, kept inside its own item. */
+.near {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: rgb(232 236 244 / 0.025);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+
+.spot {
+  position: absolute;
+  top: -70px;
+  left: -70px;
+  width: 140px;
+  height: 140px;
+}
+
+/* Smaller in the folded sidebar, where it would fill the item and look like the active one. */
+.sidebar[data-collapsed] .spot {
+  top: -40px;
+  left: -40px;
+  width: 80px;
+  height: 80px;
+}
+
+.spot .blue {
+  background: radial-gradient(closest-side, rgb(120 162 245 / 0.24), transparent);
+}
+
+.spot .gold {
+  background: radial-gradient(closest-side, rgb(233 200 119 / 0.24), transparent);
+}
+
+@media (hover: hover) {
+  .item:hover .near {
+    opacity: 1;
+  }
+
+  .item:hover .tile {
+    translate: 0 -1.5px;
+    scale: 1.06;
+  }
+
+  .item[data-tone="gold"]:hover .spot .blue {
+    opacity: 0;
+  }
+
+  .item[data-tone="gold"]:hover .spot .gold {
+    opacity: 1;
+  }
+}
+
+.item:active .body {
+  scale: 0.98;
+  transition-duration: 60ms;
+}
+
+.item:active .tile {
+  translate: 0 0.5px;
+  scale: 0.94;
+  transition-duration: 60ms;
+}
+
+/* ---------------------------------------------------------------- the tooltip */
+
+.tip {
+  position: absolute;
+  left: calc(100% + 8px);
+  padding: 6px 11px;
+  border: 1px solid rgb(160 185 235 / 0.16);
+  border-radius: 9px;
+  background: rgb(23 29 43 / 0.88);
+  box-shadow:
+    inset 0 1px 0 rgb(190 212 255 / 0.22),
+    0 8px 24px -8px rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(10px);
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-6px, -50%);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 100ms ease-out,
+    visibility 0s 100ms,
+    transform 0s 100ms;
+}
+
+.tip[data-open] {
+  transform: translate(0, -50%);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 160ms ease-out,
+    transform 200ms cubic-bezier(0.2, 0.6, 0.3, 1);
+}
+
+/* Moving on to the next item: its label is there at once. */
+.tip[data-open="next"] {
+  transition: none;
+}
+
+/* ---------------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar[data-animate],
+  .sidebar[data-animate] :is(.shift, .fades, .fades[data-hidden]),
+  .topEdge,
+  .steady,
+  .bottomEdge,
+  .halo,
+  .blue,
+  .gold,
+  .body,
+  .tile,
+  .lit,
+  .near,
+  .tip,
+  .tip[data-open] {
+    transition: none;
+  }
+
+  .tip {
+    transform: translate(0, -50%);
+  }
+
+  .body,
+  .tile {
+    translate: none !important;
+    scale: none !important;
+  }
+
+  /* The light rests on the icon instead of following the pointer. */
+  .spot {
+    transform: translate(22px, 22px) !important;
+  }
+}

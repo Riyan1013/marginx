@@ -1,0 +1,727 @@
+/* The dashboard: zero is in the middle, and one line runs from the picture of all products down through the list. */
+
+/* A blue light from above, over a slightly deeper navy than the other pages. */
+.page {
+  flex: 1;
+  background:
+    radial-gradient(60rem 24rem at 30% -8rem, rgb(91 141 239 / 0.17), transparent 70%),
+    linear-gradient(180deg, #0a0e18, var(--color-canvas) 40rem);
+}
+
+.primary {
+  background: linear-gradient(180deg, #7ba6f7, var(--color-accent));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    0 8px 24px -12px rgb(91 141 239 / 0.9);
+  transition: filter 150ms ease-out;
+}
+
+.primary:hover {
+  filter: brightness(1.08);
+}
+
+/* One colour per meaning. */
+.page [data-tone="loss"] {
+  --tone: var(--color-loss);
+}
+
+.page [data-tone="risk"] {
+  --tone: var(--color-warn);
+}
+
+.page [data-tone="profit"] {
+  --tone: var(--color-profit);
+}
+
+.figure {
+  color: var(--tone, var(--color-ink-2));
+}
+
+/* Everything follows the room beside the sidebar, not the screen. */
+.fit {
+  container-type: inline-size;
+}
+
+.sheet {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: linear-gradient(180deg, #141b2b, var(--color-surface) 200px);
+  box-shadow: 0 24px 48px -32px rgb(0 0 0 / 0.8);
+}
+
+/* The fine light along the top edge, as on the sidebar's glass. */
+.sheet::before {
+  content: "";
+  z-index: 1;
+  position: absolute;
+  inset: 0 12px auto;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(178 204 255 / 0.15), rgb(190 212 255 / 0.5) 18%, rgb(178 204 255 / 0.05));
+}
+
+.appear {
+  transition: opacity 300ms ease-out;
+}
+
+@starting-style {
+  .appear {
+    opacity: 0;
+  }
+}
+
+.focus:focus-visible {
+  outline: 2px solid #a9c4f8;
+  outline-offset: -2px;
+}
+
+/* ---------------------------------------------------------------- the counts */
+
+.counts {
+  display: grid;
+  grid-template-columns: repeat(3, auto) 1fr;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.count {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 1.5rem;
+  border-right: 1px solid var(--color-line);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-align: left;
+  color: var(--color-ink);
+  cursor: pointer;
+  transition: opacity 200ms ease-out;
+}
+
+.count:disabled {
+  cursor: default;
+}
+
+.count > * {
+  position: relative;
+}
+
+.number {
+  font-size: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.count[data-none] > .shape {
+  opacity: 0.4;
+}
+
+/* Pressed: lit from below in its colour, with a line at its foot. */
+.count::before,
+.count::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(0deg, color-mix(in srgb, var(--tone) 22%, transparent), transparent);
+  opacity: 0;
+  transition:
+    opacity 200ms ease-out,
+    scale 260ms cubic-bezier(0.2, 0.6, 0.3, 1);
+}
+
+.count::after {
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--tone);
+  scale: 0 1;
+}
+
+.count[aria-pressed="true"]::before {
+  opacity: 1;
+}
+
+.count[aria-pressed="true"]::after {
+  opacity: 1;
+  scale: 1;
+}
+
+@media (hover: hover) {
+  .count:not(:disabled, [aria-pressed="true"]):hover::before {
+    opacity: 0.45;
+  }
+}
+
+.undo {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.count[aria-pressed="true"] > .undo {
+  opacity: 0.85;
+}
+
+/* A triangle for a loss, a diamond for a risk, a disc for a profit. */
+.shape {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tone, var(--color-ink-2));
+}
+
+.shape[data-tone="loss"] {
+  width: 12px;
+  border-radius: 0;
+  clip-path: polygon(0 5%, 100% 5%, 50% 100%);
+}
+
+.shape[data-tone="risk"] {
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+.waiting {
+  display: block;
+  border-radius: 6px;
+  background: var(--color-line);
+  animation: waiting 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes waiting {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* ---------------------------------------------------------------- the zero line */
+
+/* One line for the picture and the list together, so no divider can break it. */
+.lined {
+  position: relative;
+}
+
+.lined::before,
+.zero {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: 50%;
+  width: 1px;
+  pointer-events: none;
+  background: #a9c4f8;
+  opacity: 0.75;
+}
+
+.lined::before {
+  box-shadow: 0 0 18px 1px rgb(91 141 239 / 0.55);
+}
+
+/* ---------------------------------------------------------------- the picture */
+
+.picture {
+  position: relative;
+  padding-block: 0.75rem 1rem;
+  background:
+    linear-gradient(270deg, rgb(251 113 133 / 0.085), transparent 70%) 0 0 / 50% 100% no-repeat,
+    linear-gradient(90deg, rgb(52 211 153 / 0.075), transparent 70%) 100% 0 / 50% 100% no-repeat;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  color: var(--color-ink-2);
+}
+
+.sides > :first-child {
+  padding-right: 0.875rem;
+  text-align: right;
+}
+
+.sides > :last-child {
+  padding-left: 0.875rem;
+}
+
+.lanes {
+  --lane: 2.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(var(--lanes) * var(--lane));
+}
+
+.lane,
+.dots {
+  --names: clamp(7.5rem, 17cqi, 13rem); /* at both ends, for the names */
+  display: block;
+  padding-inline: var(--names);
+  transition: opacity 220ms ease-out;
+}
+
+.lane {
+  height: var(--lane);
+}
+
+.lane[data-dimmed],
+.dot[data-dimmed] {
+  opacity: 0.22;
+}
+
+.plot {
+  position: relative;
+  display: block;
+  height: 100%;
+}
+
+.name {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  gap: 0.5rem;
+  max-width: calc(var(--room) + var(--names) - 2.25rem);
+  translate: 0 -50%;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+
+.name[data-side="loss"] {
+  right: calc(100% - var(--room) + 0.875rem);
+}
+
+.name[data-side="profit"] {
+  left: calc(100% - var(--room) + 0.875rem);
+}
+
+@media (hover: hover) {
+  .lane:hover {
+    background: linear-gradient(90deg, transparent, rgb(91 141 239 / 0.09) 20% 80%, transparent);
+  }
+}
+
+.dots {
+  --step: 14px;
+  height: calc(var(--levels) * var(--step) + 12px);
+}
+
+.dot {
+  position: absolute;
+  bottom: calc(var(--level) * var(--step));
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: var(--step);
+  margin-left: -8px;
+  transition: opacity 220ms ease-out;
+}
+
+.tip {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 4px);
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  white-space: nowrap;
+  color: var(--color-ink);
+  background: var(--color-raised);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tip[data-side="loss"] {
+  left: 0;
+}
+
+.tip[data-side="profit"] {
+  right: 0;
+}
+
+@media (hover: hover) {
+  .dot:hover {
+    z-index: 3;
+    opacity: 1;
+  }
+
+  .dot:hover .tip {
+    opacity: 1;
+  }
+}
+
+.strip {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- lit rows */
+
+.row,
+.names {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.row > *,
+.names > * {
+  min-width: 0;
+  padding-inline: 1.5rem;
+}
+
+.names {
+  align-items: center;
+  min-height: 3.25rem;
+  border-top: 1px solid var(--color-line);
+  background: rgb(255 255 255 / 0.018);
+}
+
+.product {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  min-height: 5rem;
+  padding-block: 0.75rem;
+}
+
+.cases,
+.caseNames {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  column-gap: 1rem;
+}
+
+.caseNames > span,
+.caseName {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--color-ink-2);
+}
+
+.case {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+
+/* The column names say it already; still there for screen readers. */
+.caseName {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgb(91 141 239 / 0.1), rgb(91 141 239 / 0.03) 60%, transparent);
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+@media (hover: hover) {
+  .row:hover::before {
+    opacity: 1;
+  }
+}
+
+.status {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--tone, var(--color-ink-2));
+  background: color-mix(in srgb, var(--tone, var(--color-ink-3)) 13%, transparent);
+}
+
+/* ---------------------------------------------------------------- a bar */
+
+/* On phones each product has its own bar; elsewhere it is in the picture. */
+.track {
+  position: relative;
+  display: none;
+  height: 24px;
+}
+
+/* One part of a band, on one side of zero. It is drawn once, starting at the zero line. */
+.part {
+  position: absolute;
+  top: calc(50% - 4px);
+  height: 8px;
+  border-radius: 8px;
+}
+
+.part[data-side="loss"] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  transform-origin: 100% 50%;
+}
+
+.part[data-side="profit"] {
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, rgb(52 211 153 / 0.45), rgb(52 211 153 / 0.85));
+}
+
+.part[data-crosses] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.part[data-side="loss"][data-crosses] {
+  border-radius: 8px 0 0 8px;
+}
+
+.part[data-side="loss"] {
+  background: linear-gradient(270deg, color-mix(in srgb, var(--tone) 55%, transparent), var(--tone));
+}
+
+/* It goes on beyond the end of the track. */
+.part[data-cut="left"] {
+  mask-image: linear-gradient(90deg, transparent, #000 28px);
+}
+
+.part[data-cut="right"] {
+  mask-image: linear-gradient(270deg, transparent, #000 28px);
+}
+
+/* From zero to a band that does not reach it, so a lone dot still shows which side it is on. */
+.stem {
+  height: 2px;
+  top: calc(50% - 1px);
+  border-radius: 0;
+}
+
+.stem[data-side="profit"] {
+  background: rgb(52 211 153 / 0.4);
+}
+
+/* The marks of the two cases: a dot for Base, an upright for Worst. The column names carry the same ones. */
+.mark {
+  position: absolute;
+  top: 50%;
+  translate: -50% -50%;
+}
+
+.key {
+  flex: none;
+}
+
+.base {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-ink);
+}
+
+.worst {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--color-ink);
+}
+
+.mark.base {
+  width: 12px;
+  height: 12px;
+}
+
+.mark.worst {
+  height: 20px;
+}
+
+/* A dark edge keeps them apart from the band. */
+.mark {
+  box-shadow: 0 0 0 3px var(--color-surface);
+}
+
+/* Base itself is beyond the end of the track: an arrow in place of the dot. */
+.mark.base[data-beyond] {
+  translate: 0 -50%;
+  border-radius: 0;
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+}
+
+.mark.base[data-beyond="right"] {
+  translate: -100% -50%;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.sheet[data-draw] .part {
+  transition: transform 480ms cubic-bezier(0.2, 0.6, 0.3, 1);
+}
+
+.sheet[data-draw] .mark {
+  transition: opacity 200ms ease-out 280ms;
+}
+
+@starting-style {
+  .sheet[data-draw] .part {
+    transform: scaleX(0);
+  }
+
+  .sheet[data-draw] .mark {
+    opacity: 0;
+  }
+}
+
+/* Tablets, and a small desktop beside the sidebar. */
+@container (max-width: 60rem) {
+  .count {
+    padding-inline: 1rem;
+  }
+
+  .counts {
+    grid-template-columns: repeat(3, auto);
+  }
+
+  .count:last-child {
+    border-right: 0;
+  }
+
+  /* The names need the room; the list has the figures. */
+  .margin {
+    display: none;
+  }
+}
+
+/* Phones. */
+@container (max-width: 40rem) {
+  .counts {
+    grid-template-columns: 1fr;
+  }
+
+  .count {
+    min-height: 2.75rem;
+    border-right: 0;
+    padding-block: 0.375rem;
+  }
+
+  .count + .count {
+    border-top: 1px solid var(--color-line);
+  }
+
+  .undo {
+    margin-left: auto;
+  }
+
+  .lanes,
+  .lined::before,
+  .caseNames {
+    display: none;
+  }
+
+  .picture::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    width: 1px;
+    background: #a9c4f8;
+    opacity: 0.75;
+  }
+
+  .strip {
+    --names: 1rem;
+    --step: 12px;
+    display: block;
+    pointer-events: none;
+  }
+
+  .strip .shape {
+    scale: 0.85;
+  }
+
+  .row,
+  .names {
+    grid-template-columns: 1fr;
+  }
+
+  .row {
+    gap: 0.75rem;
+    padding-block: 1rem;
+  }
+
+  .row > *,
+  .names > * {
+    padding-inline: 1rem;
+  }
+
+  .product {
+    min-height: 0;
+    padding-block: 0;
+  }
+
+  .track {
+    display: block;
+    margin-inline: 1rem;
+  }
+
+  .case {
+    flex-flow: row wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    text-align: left;
+  }
+
+  .caseName {
+    position: static;
+    flex: 0 0 100%;
+    justify-content: flex-start;
+    height: auto;
+    padding-bottom: 0.125rem;
+    clip-path: none;
+  }
+
+  .mark {
+    box-shadow: 0 0 0 2px var(--color-surface);
+  }
+
+  .mark.base {
+    width: 9px;
+    height: 9px;
+  }
+
+  .mark.worst {
+    width: 3px;
+    height: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .appear,
+  .count::before,
+  .count::after,
+  .undo,
+  .lane,
+  .dot,
+  .primary,
+  .row::before,
+  .sheet[data-draw] :is(.part, .mark) {
+    transition: none;
+  }
+}
