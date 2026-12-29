@@ -7,6 +7,29 @@ import { EngineUnreachable, InvalidBanner, LastValidBadge, ProgressLine, RateLim
 import { Button, Card, Icon, cx } from "@/components/studio/ui"
 import { evaluateFullCosts } from "@/lib/costmodel/api"
 import {
+  type FeeKey,
+  type Marketplace,
+  type OffsiteAdRequest,
+  type OffsiteAdResponse,
+  type Undo,
+  OTHER,
+  askEtsyAgain,
+  buildWithEtsy,
+  chooseMarketplace,
+  currentAnswer,
+  etsyRequest,
+  isFeeKey,
+  loadWithEtsy,
+  offsiteAdRequest,
+  ownFee,
+  resetFee,
+  switchMethodWithEtsy,
+  taxState,
+  undoMarketplace,
+  withEtsyFees,
+} from "@/lib/costmodel/etsy"
+import { loadEtsyFees, loadOffsiteAd } from "@/lib/costmodel/etsy-api"
+import {
   type FieldKey,
   type FullErrors,
   type FullForm,
@@ -25,7 +48,6 @@ import {
   ratePair,
   rateTypedToday,
   resolveFull,
-  switchMethod,
   withReferenceRate,
 } from "@/lib/costmodel/form"
 import type { FullCostsResponse, SellingMethod } from "@/lib/costmodel/types"
@@ -35,6 +57,7 @@ import { setNumberStyle, useNumberStyle, usePinBeforeStyleChange } from "@/lib/s
 import { storedRate } from "@/lib/studio/rates"
 import { useTakeLatest } from "@/components/studio/rate-info"
 import { ChoiceCards } from "./choice-cards"
+import { OffsiteAdLine } from "./etsy-fees"
 import { FullCostsForm } from "./full-costs-form"
 import { Assumptions, CostLines, Headline, NotYourCost, ProfitSteps, ResultBar } from "./full-costs-results"
 
@@ -62,24 +85,31 @@ function barMessage(chosen: boolean, status: Status, showResult: boolean): strin
   return "Fill in your figures"
 }
 
+/** After a button that takes itself away: the keyboard goes on from the field it changed. */
+const focusSoon = (selector: string) => window.requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus())
+
 /** What is typed in Full costs. Held above the screen, because the list of counted costs reads it too. */
 export function useFullForm() {
   const [form, setForm] = useState<FullForm>(() => blankForm(null))
   const [typed, setTyped] = useState<TypedFields>({})
+  const [market, setMarket] = useState<Marketplace>(OTHER)
   const numberStyle = useNumberStyle()
-  const resolved = useMemo(() => resolveFull(form, typed, numberStyle), [form, typed, numberStyle])
+  const resolved = useMemo(() => resolveFull(withEtsyFees(form, market), typed, numberStyle), [form, market, typed, numberStyle])
   const ownPin = usePinBeforeStyleChange(() => {
     const pinned = pinFull(form, typed, resolved)
     setForm(pinned.form)
     setTyped(pinned.typed)
   })
-  return { form, setForm, typed, setTyped, numberStyle, resolved, ownPin }
+  return { form, setForm, typed, setTyped, market, setMarket, numberStyle, resolved, ownPin }
 }
 
 /** Scenario Studio, Full costs (Preview): one product, every cost, one result. */
 export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) {
-  const { form, setForm, typed, setTyped, numberStyle, resolved, ownPin } = state
-  const built = useMemo(() => buildFullRequest(form, resolved), [form, resolved])
+  const { form, setForm, typed, setTyped, market, setMarket, numberStyle, resolved, ownPin } = state
+  const built = useMemo(
+    () => buildWithEtsy(buildFullRequest(form, resolved), form, resolved, market, numberStyle),
+    [form, resolved, market, numberStyle],
+  )
   // Recalculate only when what would be sent changes.
   const builtKey = JSON.stringify(built)
   const [trigger, setTrigger] = useState({ id: 0, immediate: true })
@@ -95,11 +125,39 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
   const [loads, setLoads] = useState(0)
   // Blank fields are only marked as errors once the user asks for a result.
   const [asked, setAsked] = useState(false)
+  const [undo, setUndo] = useState<Undo | null>(null)
+  const [ad, setAd] = useState<{ key: string; data: OffsiteAdResponse | null } | null>(null)
   const { report } = useEngineStatus()
 
   const recalculate = (immediate: boolean) => setTrigger((current) => ({ id: current.id + 1, immediate }))
 
+  // Etsy's fees, asked for again whenever something they depend on changes.
+  const asksEtsy = etsyRequest(form, resolved, market, numberStyle)
+  const etsyKey = asksEtsy && JSON.stringify(asksEtsy)
+  /** The fee boxes do not match the rest of the form yet, so nothing is calculated from them. */
+  const waiting = etsyKey !== null && market.answeredFor !== etsyKey
+
   useEffect(() => {
+    if (!waiting || etsyKey === null) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(
+      async () => {
+        const outcome = await loadEtsyFees(JSON.parse(etsyKey), controller.signal)
+        if (outcome.kind === "aborted") return
+        const answer = outcome.kind === "ok" ? outcome.data : null
+        setMarket((current) => ({ ...current, answer, answeredFor: etsyKey, failed: answer === null }))
+        recalculate(true)
+      },
+      trigger.immediate ? 0 : TYPING_DEBOUNCE_MS,
+    )
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [waiting, etsyKey, trigger, setMarket])
+
+  useEffect(() => {
+    if (waiting) return
     const controller = new AbortController()
     const timer = window.setTimeout(
       async () => {
@@ -139,7 +197,19 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [builtKey, trigger, report])
+  }, [builtKey, trigger, report, waiting])
+
+  // What an Offsite Ad would do to the result on the screen.
+  const settled = status.phase === "ready" && !pending && !waiting && resultKey === builtKey
+  const adKey = settled ? JSON.stringify(offsiteAdRequest(built, market, numberStyle)) : "null"
+  useEffect(() => {
+    if (adKey === "null") return
+    const controller = new AbortController()
+    void loadOffsiteAd(JSON.parse(adKey) as OffsiteAdRequest, controller.signal).then((outcome) => {
+      if (outcome.kind !== "aborted") setAd({ key: adKey, data: outcome.kind === "ok" ? outcome.data : null })
+    })
+    return () => controller.abort()
+  }, [adKey])
 
   // After a rate limit, recalculate once the wait is over.
   useEffect(() => {
@@ -156,23 +226,32 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
   }
 
   const chooseMethod = (method: SellingMethod) => {
-    const change = switchMethod(form, typed, resolved.values, method, localToday(), resolved.shown)
+    const change = switchMethodWithEtsy(form, typed, resolved, market, method, localToday())
     setNotice(change.notice)
+    setMarket(change.market)
+    setUndo(null)
     setAsked(false)
     setResult(null) // never show one way of selling's figures under another
     apply(change)
   }
 
-  const load = (next: FullForm) => {
+  const load = (loaded: FullForm, marketplace: Marketplace) => {
+    const next = loadWithEtsy(loaded, marketplace)
+    setMarket(next.market)
+    setUndo(null)
     setLoads((count) => count + 1)
     setFeeUnticked(false)
     setNotice(null)
     setAsked(false)
-    apply({ form: next, typed: {} })
+    apply(next)
   }
 
   const typeNumber = (key: NumericKey, text: string) => {
     setTyped((current) => ({ ...current, [key]: { text, editing: true } }))
+    if (isFeeKey(key)) {
+      setMarket((current) => ownFee(current, key))
+      setUndo(null) // it would take back what was just typed as well
+    }
     // Typing a rate is entering it today.
     if (key === "exchangeRate") setForm((current) => rateTypedToday(current, localToday()))
     recalculate(false)
@@ -183,6 +262,37 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
       const entry = current[key]
       return entry?.editing ? { ...current, [key]: { ...entry, editing: false } } : current
     })
+
+  const chooseMarket = (name: Marketplace["name"]) => {
+    const change = chooseMarketplace(form, typed, resolved, market, name)
+    setNotice(null) // it may speak of the fees that leave now
+    setMarket(change.market)
+    setUndo(change.undo)
+    apply(change)
+  }
+
+  const undoMarket = () => {
+    if (!undo) return
+    const change = undoMarketplace(form, typed, undo)
+    setNotice(null)
+    setMarket(change.market)
+    setUndo(null)
+    apply(change)
+    focusSoon('input[name="marketplace"]:checked')
+  }
+
+  const resetToEtsy = (key: FeeKey) => {
+    const change = resetFee(form, typed, market, key)
+    setMarket(change.market)
+    apply(change)
+    focusSoon(`#full-${key}`)
+  }
+
+  const retryEtsy = () => {
+    const change = askEtsyAgain(form, typed, resolved, market)
+    setMarket(change.market)
+    apply(change)
+  }
 
   // The latest reference rate: loaded to check a typed rate, used only when the user asks.
   const pair = ratePair(form)
@@ -216,8 +326,9 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
   const errors: FullErrors = { ...status.errors }
   if (asked) for (const key of status.missing) errors[key] = key === "price" || key === "exchangeRate" ? "Required" : "Required. Type 0 if there is none."
   const showResult = result !== null && result.sellingMethod === method && status.phase !== "unreachable" && status.phase !== "off"
-  const stale = status.phase !== "ready" || pending || resultKey !== builtKey
-  const errorCount = Object.keys(errors).length
+  const stale = !settled
+  const tax = taxState(market, numberStyle)
+  const errorCount = Object.keys(errors).length + (market.name === "etsy" && tax.error ? 1 : 0)
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -236,8 +347,8 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
         </nav>
         {method && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => load(exampleForm(method, localToday()))}>Load example</Button>
-            <Button onClick={() => load(blankForm(method, localToday()))}>Reset</Button>
+            <Button onClick={() => load(exampleForm(method, localToday()), market)}>Load example</Button>
+            <Button onClick={() => load(blankForm(method, localToday()), OTHER)}>Reset</Button>
           </div>
         )}
       </header>
@@ -275,6 +386,26 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
               busy={pending}
               latestRate={{ pair, state: latestRate, checking, onUse: take }}
               feeUnticked={feeUnticked}
+              marketplace={{
+                market,
+                answer: currentAnswer(form, market),
+                waiting,
+                tax,
+                undoable: undo !== null,
+                onChoose: chooseMarket,
+                onUndo: undoMarket,
+                onReset: resetToEtsy,
+                onRetry: retryEtsy,
+                onAds: (ads) => {
+                  setMarket((current) => ({ ...current, ads }))
+                  recalculate(true)
+                },
+                onTax: (text) => {
+                  setMarket((current) => ({ ...current, tax: { text, editing: true } }))
+                  recalculate(false)
+                },
+                onTaxBlur: () => setMarket((current) => (current.tax?.editing ? { ...current, tax: { ...current.tax, editing: false } } : current)),
+              }}
               onNumberStyle={changeNumberStyle}
               onNumber={typeNumber}
               onBlur={blurNumber}
@@ -295,7 +426,7 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
                 <Card className="flex flex-col items-center gap-3 py-12 text-center">
                   <h2 className="text-base font-semibold">See your profit after every cost you enter</h2>
                   <p className="max-w-md text-sm text-ink-2">Fill in your figures, or start from example figures and change them.</p>
-                  <Button onClick={() => load(exampleForm(method, localToday()))}>Load example figures</Button>
+                  <Button onClick={() => load(exampleForm(method, localToday()), market)}>Load example figures</Button>
                 </Card>
               )}
               {status.phase === "missing" && !asked && (
@@ -328,6 +459,9 @@ export function FullCosts({ state }: { state: ReturnType<typeof useFullForm> }) 
                 >
                   {(status.phase === "invalid" || status.phase === "missing" || status.phase === "limited") && <LastValidBadge />}
                   <Headline data={result} />
+                  {adKey !== "null" && (
+                    <OffsiteAdLine ads={market.ads} data={ad?.key === adKey ? ad.data : null} loading={ad?.key !== adKey} />
+                  )}
                   <ProfitSteps data={result} />
                   <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
                     <CostLines data={result} />
