@@ -87,7 +87,7 @@
 /* The zero line. In every row at the same place and as high as the row, so it reads as one. */
 .zero {
   position: absolute;
-  inset-block: 0;
+  inset-block: -1px 0; /* over the divider above, so the line does not break there */
   left: var(--zero);
   width: 1px;
   background: #a9c4f8;
